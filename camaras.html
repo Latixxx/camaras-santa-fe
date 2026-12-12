@@ -76,14 +76,21 @@ const LISTA     = (q.get('camaras') || '')
   .split(',').map(s => parseInt(s, 10) - 1).filter(i => i >= 0 && i < CAMARAS.length);
 const ORDEN     = LISTA.length ? LISTA : CAMARAS.map((_, i) => i);
 
-const PRECARGA_MS = 8000;        // la próxima cámara arranca oculta 8 s antes del cambio
+// El navegador interno de vMix 29 es Chromium 115 (2023): ahí YouTube corta cada reproductor a los ~48 s de cargado
+// ("error 5", pantalla negra), aunque la señal esté bien. En navegadores actuales no pasa. Para que no se vea, en
+// motores viejos cada reproductor se reemplaza a los 35 s de vida (por otra cámara, o por la misma si está fija).
+const MOTOR       = parseInt((navigator.userAgent.match(/Chrome\/(\d+)/) || [])[1], 10) || 999;
+const MOTOR_VIEJO = MOTOR < 130;
+const VIDA_MS     = MOTOR_VIEJO ? 35000 : Infinity;
+
+const PRECARGA_MS = 12000;       // la próxima cámara arranca oculta 12 s antes del cambio: da tiempo a probar otra si falla
 const REVELAR_MS  = 3500;        // espera tras empezar a reproducir (YouTube esconde su título en ese lapso)
 const ASENTAR_MS  = 400;         // la nueva se dibuja debajo este rato antes de que empiece el fundido
 const VIGILAR_MS  = 1000;
-const SIN_DATOS_MS = 9000;       // sin video nuevo en 9 s (lo normal es cada 5): la señal se cortó, aunque la imagen siga ~10 s más
-const CONGELADA_MS = 3000;       // imagen quieta 3 s: traer otra cámara ya
+const CONGELADA_MS = 2500;       // imagen quieta 2,5 s: traer otra cámara ya (la última imagen queda puesta mientras tanto)
 const TRABADA_MS  = 30000;       // quieta 30 s: se da por caída
-const ARRANQUE_MS = 20000;       // si una cámara nueva no arranca en 20 s, se saltea
+const ARRANQUE_MS = 7000;        // si una cámara nueva no arranca en 7 s, se saltea (lo normal es 1 o 2)...
+const ARRANQUE_SOLA_MS = 20000;  // ...salvo que no haya otra al aire: ahí se espera más
 const CASTIGO_MS  = 5 * 60000;   // una cámara con error o que terminó se saltea durante 5 minutos
 const CASTIGO_CORTE_MS = 60000;  // una que solo perdió la señal, durante 1 minuto
 const REINTENTO_MS = 10000;      // con todas caídas, se prueba de nuevo cada 10 s
@@ -141,7 +148,7 @@ function crearReproductor(cam, alListo) {
   capa.appendChild(marco);
   foto.after(capa);                // siempre debajo de las que ya están: ver mostrar()
 
-  const r = { cam, capa, player: null, listo: false, creado: Date.now(), ultimoOk: Date.now(), ultimoDato: Date.now(), revelarT: null, alListo };
+  const r = { cam, capa, player: null, listo: false, creado: Date.now(), ultimoOk: Date.now(), revelarT: null, alListo };
   r.player = new YT.Player(host, {
     width: '1920', height: '1080', videoId: cam.id,
     playerVars: {
@@ -239,46 +246,64 @@ function irA(nuevaPos) {
     return;
   }
   if (proxima) { destruir(proxima); proxima = null; }
-  if (actual && actual.cam === cam && !actual.destruido && !actual.fallada) { programarRotacion(); return; }
+  if (actual && actual.cam === cam && !actual.destruido && !actual.fallada && !MOTOR_VIEJO) { programarRotacion(); return; }
   poner(crearReproductor(cam, null));
+}
+
+const rota = () => ROTAR_SEG > 0 && !pausada && ORDEN.length > 1;
+
+// Cuál viene después: la siguiente si rota; si no, la misma (o la elegida con ?cam=, cuando vuelve a andar)
+function posProxima() {
+  if (rota()) {
+    const p = siguientePos(pos);
+    return disponible(ORDEN[p]) ? p : pos;
+  }
+  return FIJA !== null && disponible(FIJA) ? Math.max(0, ORDEN.indexOf(FIJA)) : pos;
+}
+
+function precargar() {
+  clearTimeout(timerPrecarga);
+  if (cargando) return;
+  const p = posProxima();
+  if (actual && CAMARAS[ORDEN[p]] === actual.cam && !MOTOR_VIEJO) return;   // no hay otra disponible
+  if (proxima) destruir(proxima);
+  proxima = crearReproductor(CAMARAS[ORDEN[p]], null);
+  proxima.pos = p;
 }
 
 function programarRotacion() {
   clearTimeout(timerCambio); clearTimeout(timerPrecarga);
-  if (!ROTAR_SEG || pausada || ORDEN.length < 2) return;
-  const ms = ROTAR_SEG * 1000;
-  timerPrecarga = setTimeout(() => {
-    const p = siguientePos(pos);
-    if (actual && CAMARAS[ORDEN[p]] === actual.cam) return;   // no hay otra disponible
-    if (proxima) destruir(proxima);
-    proxima = crearReproductor(CAMARAS[ORDEN[p]], null);
-    proxima.pos = p;
-  }, Math.max(0, ms - PRECARGA_MS));
+  let ms = rota() ? ROTAR_SEG * 1000 : Infinity;
+  if (MOTOR_VIEJO && actual) ms = Math.min(ms, Math.max(0, VIDA_MS - (Date.now() - actual.creado)));
+  if (ms === Infinity) return;
+  timerPrecarga = setTimeout(precargar, Math.max(0, ms - PRECARGA_MS));
   timerCambio = setTimeout(() => {
-    if (proxima) {
-      const r = proxima; proxima = null; pos = r.pos;
-      poner(r);
-    } else {
-      const p = siguientePos(pos);
-      if (!actual || CAMARAS[ORDEN[p]] !== actual.cam) irA(p); else programarRotacion();
-    }
+    if (!proxima) precargar();
+    if (!proxima) { programarRotacion(); return; }
+    const r = proxima; proxima = null; pos = r.pos;
+    poner(r);
   }, ms);
 }
 
 function fallo(r, motivo) {
   if (r.destruido || r.saliendo) return;   // la que se está yendo no importa: no cortar el fundido
   console.warn('[camaras]', r.cam.nombre, '→', motivo);
-  const corte = motivo === 'trabada' || motivo === 'no arranca';
+  const corte = motivo === 'trabada' || motivo === 'no arranca' || motivo === 'error 5';
   caidas.set(CAMARAS.indexOf(r.cam), Date.now() + (corte ? CASTIGO_CORTE_MS : CASTIGO_MS));
-  if (r === proxima) { destruir(r); proxima = null; return; }
+  if (r === proxima) {                     // falló antes de salir al aire: probar otra
+    destruir(r); proxima = null;
+    clearTimeout(timerPrecarga);
+    timerPrecarga = setTimeout(precargar, 500);
+    return;
+  }
   const p = siguientePos(pos);
   const hayOtra = disponible(ORDEN[p]);
   if (r === actual) {
     r.fallada = true;
-    if (!corte) r.capa.classList.remove('visible');   // nunca mostrar la pantalla de error de YouTube
+    if (motivo !== 'trabada') r.capa.classList.remove('visible');   // nunca mostrar la pantalla de error de YouTube
     if (cargando) return;                  // ya viene otra en camino
     if (hayOtra) { irA(p); return; }       // la caída se va con el fundido
-    if (corte) {                           // sin ninguna otra: mejor la última imagen que negro
+    if (motivo === 'trabada') {            // sin ninguna otra: mejor la última imagen que negro
       clearTimeout(timerReintento);
       timerReintento = setTimeout(() => irA(p), REINTENTO_MS);
       return;
@@ -292,13 +317,20 @@ function fallo(r, motivo) {
   timerReintento = setTimeout(() => irA(p), hayOtra ? 0 : REINTENTO_MS);
 }
 
-// La del aire perdió la señal: traer otra por detrás y cambiar cuando esté lista
+// La del aire se quedó quieta: traer otra por detrás y cambiar cuando esté lista
 function adelantarCambio(r) {
+  if (proxima) {                           // ya hay una en camino: que entre apenas esté lista
+    const n = proxima; proxima = null; pos = n.pos;
+    clearTimeout(timerCambio); clearTimeout(timerPrecarga);
+    poner(n);
+    if (cargando) cargando.porCorte = true;
+    return;
+  }
   const i = CAMARAS.indexOf(r.cam);
   caidas.set(i, Date.now() + CASTIGO_CORTE_MS);
   const p = siguientePos(pos);
   if (!disponible(ORDEN[p]) || ORDEN[p] === i) { caidas.delete(i); return; }   // no hay otra: esperar a que vuelva
-  console.warn('[camaras]', r.cam.nombre, '→ sin señal, se adelanta el cambio');
+  console.warn('[camaras]', r.cam.nombre, '→ imagen quieta, se adelanta el cambio');
   irA(p);
   if (cargando) cargando.porCorte = true;
 }
@@ -316,18 +348,19 @@ function recuperada(r) {
 // Vigilancia: si una cámara no arranca o la del aire pierde la señal, pasar a otra
 setInterval(() => {
   for (const n of [cargando, proxima]) {
-    if (n && !n.revelarT && Date.now() - n.creado > ARRANQUE_MS) fallo(n, 'no arranca');
+    if (!n) continue;
+    if (!n.revelarT) { if (Date.now() - n.creado > (actual && !actual.fallada ? ARRANQUE_MS : ARRANQUE_SOLA_MS)) fallo(n, 'no arranca'); continue; }
+    const t = n.player.getCurrentTime();   // arrancó, pero se frenó antes de salir al aire
+    if (t !== n.tiempo) { n.tiempo = t; n.ultimoOk = Date.now(); }
+    else if (Date.now() - n.ultimoOk > CONGELADA_MS) fallo(n, 'trabada');
   }
   const r = actual;
   if (!r || r.destruido || !r.player.getPlayerState) return;
 
   const ahora = Date.now();
-  const tiempo = r.player.getCurrentTime(), bajado = r.player.getVideoLoadedFraction();
+  const tiempo = r.player.getCurrentTime();
   if (tiempo !== r.tiempo) { r.tiempo = tiempo; r.ultimoOk = ahora; }
-  if (bajado !== r.bajado) { r.bajado = bajado; r.ultimoDato = ahora; }
-  const congelada = ahora - r.ultimoOk > CONGELADA_MS;
-  const sinDatos  = ahora - r.ultimoDato > SIN_DATOS_MS;
-  const sana = !congelada && !sinDatos;
+  const sana = ahora - r.ultimoOk <= CONGELADA_MS;
 
   if (r.fallada) {                         // ya se está reemplazando, salvo que haya vuelto sola
     if (sana && r.capa.classList.contains('visible')) recuperada(r);
