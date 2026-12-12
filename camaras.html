@@ -1,0 +1,314 @@
+<!DOCTYPE html>
+<!--
+  LT9 · Cámaras en vivo de Santa Fe capital (imagen limpia, para OBS)
+  -------------------------------------------------------------------
+  Fuente Navegador de OBS, 1920x1080. Tiene que abrirse por http (no file://),
+  si no YouTube muestra "Error 153". Ver LEEME.txt.
+
+  Parámetros de la URL (se pueden combinar con &):
+    ?cam=2          deja fija la cámara 2 (sin rotar)
+    ?rotar=60       rota entre todas las cámaras cada 60 segundos (por defecto: 60)
+    ?rotar=0        no rota (se queda en la cámara 1, o en la de ?cam=)
+    ?camaras=1,3    rota solo entre esas cámaras
+    ?audio=1        con sonido (por defecto va muda)
+    ?recorte=0      no recorta el borde de arriba (ahí está la hora que graba la cámara)
+    ?fundido=1500   duración del fundido entre cámaras, en milisegundos (por defecto: 1200)
+
+  Teclado (en OBS: clic derecho en la fuente > Interactuar):
+    1-9  cámara    ← →  anterior / siguiente    P  pausa o reanuda la rotación
+-->
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="referrer" content="strict-origin-when-cross-origin">
+<title>LT9 · Cámaras Santa Fe</title>
+<link rel="icon" href="data:,">
+<style>
+  html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; background: #000; }
+  .capa {
+    position: absolute; inset: 0; overflow: hidden;
+    opacity: 0; transition: opacity var(--fundido, 1200ms) ease-in-out;
+  }
+  .capa.visible { opacity: 1; }
+  .capa .marco {
+    position: absolute; inset: 0;
+    transform-origin: 50% 100%;
+    pointer-events: none;            /* sin hover: YouTube no muestra controles ni título */
+  }
+  .capa iframe { width: 100%; height: 100%; border: 0; display: block; pointer-events: none; }
+  #foto {                            /* foto fija de la cámara mientras carga el video (en vez de negro) */
+    position: absolute; inset: 0; transform-origin: 50% 100%;
+    background: center / cover no-repeat;
+  }
+  #aviso {
+    position: absolute; inset: 0; display: none; align-items: center; justify-content: center;
+    color: #fff; font: 600 34px/1.4 system-ui, sans-serif; text-align: center; padding: 80px;
+    background: #111;
+  }
+  #aviso small { display: block; font-weight: 400; font-size: 24px; opacity: .75; margin-top: 18px; }
+</style>
+</head>
+<body>
+<div id="foto"></div>
+<div id="aviso"></div>
+
+<script>
+/* ===================== CÁMARAS ===================== */
+// Para agregar una: copiar una línea y cambiar el id (lo que va después de watch?v= en YouTube).
+// recorte: cuánto se agranda la imagen desde abajo para esconder la hora que graba la cámara arriba.
+const CAMARAS = [
+  { id: 'njomUdoeECk', nombre: 'Av. Aristóbulo del Valle 6726 (A.C.A.V.)', recorte: 1.08 },
+  { id: 'o2OXHQD0Lpc', nombre: 'Vecinal Belgrano · Boneo 3050',            recorte: 1.08 },
+  { id: 'u7Kqh1SNdpk', nombre: 'Barrio Los Troncos · Gorriti 6700',         recorte: 1.08 },
+];
+/* =================================================== */
+
+const q = new URLSearchParams(location.search);
+const num = (k, def) => { const v = parseFloat(q.get(k)); return Number.isFinite(v) ? v : def; };
+
+const FIJA      = q.has('cam') ? Math.max(1, Math.min(CAMARAS.length, num('cam', 1))) - 1 : null;
+const ROTAR_SEG = FIJA !== null && !q.has('rotar') ? 0 : Math.max(0, num('rotar', 60));
+const AUDIO     = q.get('audio') === '1';
+const RECORTE   = q.get('recorte') !== '0';
+const FUNDIDO   = Math.max(0, num('fundido', 1200));
+const LISTA     = (q.get('camaras') || '')
+  .split(',').map(s => parseInt(s, 10) - 1).filter(i => i >= 0 && i < CAMARAS.length);
+const ORDEN     = LISTA.length ? LISTA : CAMARAS.map((_, i) => i);
+
+const PRECARGA_MS = 8000;        // la próxima cámara arranca oculta 8 s antes del cambio
+const REVELAR_MS  = 3500;        // espera tras empezar a reproducir (YouTube esconde su título en ese lapso)
+const VIGILAR_MS  = 5000;
+const TRABADA_MS  = 30000;       // si no reproduce en 30 s, se pasa a la siguiente
+const ARRANQUE_MS = 20000;       // si una cámara nueva no arranca en 20 s, se saltea
+const CASTIGO_MS  = 5 * 60000;   // una cámara caída se saltea durante 5 minutos
+const REINTENTO_MS = 30000;      // con todas caídas, se prueba de nuevo cada 30 s
+
+document.documentElement.style.setProperty('--fundido', FUNDIDO + 'ms');
+
+const aviso = document.getElementById('aviso');
+function mostrarAviso(html) { aviso.innerHTML = html; aviso.style.display = 'flex'; }
+function ocultarAviso() { aviso.style.display = 'none'; }
+
+if (location.protocol === 'file:') {
+  mostrarAviso('Esta página se está abriendo como archivo (file://) y YouTube la bloquea (Error 153).' +
+    '<small>Abrí INICIAR-CAMARAS.bat y poné en OBS la URL http://localhost:8765/camaras.html — ver LEEME.txt</small>');
+}
+
+const caidas = new Map();        // índice de cámara -> hasta cuándo se saltea
+let pos = FIJA !== null ? Math.max(0, ORDEN.indexOf(FIJA)) : 0;
+let actual = null;               // reproductor al aire
+let proxima = null;              // reproductor precargándose
+let cargando = null;             // reproductor que sale al aire apenas arranque
+let pausada = false;
+let timerCambio = null, timerPrecarga = null, timerReintento = null;
+
+const disponible = i => (caidas.get(i) || 0) < Date.now();
+
+// Foto fija que YouTube actualiza del vivo: tapa el negro mientras el video carga
+const foto = document.getElementById('foto');
+function ponerFoto(cam) {
+  const img = new Image();
+  img.onload = () => {
+    if (img.naturalWidth < 400 || !cargando || cargando.cam !== cam) return;   // no hay foto, o ya no hace falta
+    foto.style.transform = RECORTE && cam.recorte > 1 ? `scale(${cam.recorte})` : '';
+    foto.style.backgroundImage = `url("${img.src}")`;
+  };
+  img.src = `https://i.ytimg.com/vi/${cam.id}/maxresdefault_live.jpg?t=${Math.floor(Date.now() / 60000)}`;
+}
+
+function siguientePos(desde, paso = 1) {
+  const n = ORDEN.length;
+  for (let k = 1; k <= n; k++) {
+    const p = ((desde + paso * k) % n + n) % n;
+    if (disponible(ORDEN[p])) return p;
+  }
+  return ((desde + paso) % n + n) % n;   // todas caídas: probar igual
+}
+
+function crearReproductor(cam, alListo) {
+  const capa = document.createElement('div');
+  capa.className = 'capa';
+  const marco = document.createElement('div');
+  marco.className = 'marco';
+  if (RECORTE && cam.recorte > 1) marco.style.transform = `scale(${cam.recorte})`;
+  const host = document.createElement('div');
+  marco.appendChild(host);
+  capa.appendChild(marco);
+  document.body.insertBefore(capa, aviso);
+
+  const r = { cam, capa, player: null, listo: false, creado: Date.now(), ultimoOk: Date.now(), revelarT: null, alListo };
+  r.player = new YT.Player(host, {
+    width: '1920', height: '1080', videoId: cam.id,
+    playerVars: {
+      autoplay: 1, mute: 1, controls: 0, disablekb: 1, fs: 0, rel: 0,
+      iv_load_policy: 3, playsinline: 1, cc_load_policy: 0,
+      origin: location.origin,
+    },
+    events: {
+      onReady: e => { e.target.mute(); e.target.playVideo(); },
+      onStateChange: e => {
+        if (e.data === YT.PlayerState.PLAYING) {
+          r.ultimoOk = Date.now();
+          if (!r.listo && !r.revelarT) {
+            r.revelarT = setTimeout(() => { r.listo = true; if (r.alListo) r.alListo(r); }, REVELAR_MS);
+          }
+        } else if (e.data === YT.PlayerState.ENDED) {
+          fallo(r, 'terminó la transmisión');
+        }
+      },
+      onError: e => {
+        if (e.data === 153) {
+          mostrarAviso('YouTube no recibe el origen de la página (Error 153).' +
+            '<small>Abrila por http://localhost:8765/camaras.html con INICIAR-CAMARAS.bat — ver LEEME.txt</small>');
+        }
+        fallo(r, 'error ' + e.data);
+      },
+    },
+  });
+  return r;
+}
+
+function destruir(r) {
+  if (!r || r.destruido) return;
+  r.destruido = true;
+  clearTimeout(r.revelarT);
+  try { r.player.destroy(); } catch (_) {}
+  r.capa.remove();
+}
+
+function aplicarAudio(r) {
+  try {
+    if (AUDIO) { r.player.unMute(); r.player.setVolume(100); } else r.player.mute();
+  } catch (_) {}
+}
+
+function mostrar(r) {
+  if (r.destruido) return;
+  const anterior = actual;
+  actual = r;
+  if (cargando === r) cargando = null;
+  r.alListo = null;
+  caidas.delete(CAMARAS.indexOf(r.cam));
+  aplicarAudio(r);
+  r.capa.classList.add('visible');
+  ocultarAviso();
+  // Ya tapada por el video: sacar la foto para que no asome en el próximo fundido
+  setTimeout(() => { if (actual === r && !r.fallada) foto.style.backgroundImage = ''; }, FUNDIDO + 300);
+  if (anterior && anterior !== r) {
+    try { anterior.player.mute(); } catch (_) {}
+    anterior.capa.classList.remove('visible');
+    setTimeout(() => destruir(anterior), FUNDIDO + 300);
+  }
+  programarRotacion();
+}
+
+// Sale al aire ya, o apenas esté lista (mientras tanto sigue la cámara anterior, o la foto)
+function poner(r) {
+  if (r.listo) { mostrar(r); return; }
+  r.alListo = mostrar;
+  cargando = r;
+  if (!actual || actual.fallada) ponerFoto(r.cam);
+}
+
+function irA(nuevaPos) {
+  clearTimeout(timerCambio); clearTimeout(timerPrecarga); clearTimeout(timerReintento);
+  const cam = CAMARAS[ORDEN[nuevaPos]];
+  pos = nuevaPos;
+  if (cargando) {
+    if (cargando.cam === cam) return;          // ya está en camino
+    destruir(cargando); cargando = null;
+  }
+  if (proxima && proxima.cam === cam) {
+    const r = proxima; proxima = null;
+    poner(r);
+    return;
+  }
+  if (proxima) { destruir(proxima); proxima = null; }
+  if (actual && actual.cam === cam && !actual.destruido && !actual.fallada) { programarRotacion(); return; }
+  poner(crearReproductor(cam, null));
+}
+
+function programarRotacion() {
+  clearTimeout(timerCambio); clearTimeout(timerPrecarga);
+  if (!ROTAR_SEG || pausada || ORDEN.length < 2) return;
+  const ms = ROTAR_SEG * 1000;
+  timerPrecarga = setTimeout(() => {
+    const p = siguientePos(pos);
+    if (actual && CAMARAS[ORDEN[p]] === actual.cam) return;   // no hay otra disponible
+    if (proxima) destruir(proxima);
+    proxima = crearReproductor(CAMARAS[ORDEN[p]], null);
+    proxima.pos = p;
+  }, Math.max(0, ms - PRECARGA_MS));
+  timerCambio = setTimeout(() => {
+    if (proxima) {
+      const r = proxima; proxima = null; pos = r.pos;
+      poner(r);
+    } else {
+      const p = siguientePos(pos);
+      if (!actual || CAMARAS[ORDEN[p]] !== actual.cam) irA(p); else programarRotacion();
+    }
+  }, ms);
+}
+
+function fallo(r, motivo) {
+  if (r.destruido) return;
+  console.warn('[camaras]', r.cam.nombre, '→', motivo);
+  caidas.set(CAMARAS.indexOf(r.cam), Date.now() + CASTIGO_MS);
+  if (r === proxima) { destruir(r); proxima = null; return; }
+  const p = siguientePos(pos);
+  const hayOtra = disponible(ORDEN[p]);
+  if (r === actual) {
+    r.fallada = true;
+    if (!motivo.startsWith('trabada')) r.capa.classList.remove('visible');   // nunca mostrar la pantalla de error de YouTube
+    if (cargando) return;                  // ya viene otra en camino
+    if (hayOtra) { irA(p); return; }       // la caída se va con el fundido
+    actual = null;
+  }
+  if (r === cargando) cargando = null;
+  destruir(r);
+  if (actual && !actual.fallada) { irA(p); return; }   // la del aire sigue bien: seguir rotando
+  clearTimeout(timerReintento);
+  timerReintento = setTimeout(() => irA(p), hayOtra ? 0 : REINTENTO_MS);
+}
+
+// Vigilancia: si una cámara no arranca o la del aire se traba, pasar a otra
+setInterval(() => {
+  for (const n of [cargando, proxima]) {
+    if (n && !n.revelarT && Date.now() - n.creado > ARRANQUE_MS) fallo(n, 'no arranca');
+  }
+  const r = actual;
+  if (r && r.fallada) return;              // ya se está reemplazando
+  // Modo ?cam=N: si se tuvo que pasar a otra cámara, volver a la elegida cuando se recupere
+  if (FIJA !== null && !ROTAR_SEG && r && r.cam !== CAMARAS[FIJA] && disponible(FIJA) && !proxima && !cargando) {
+    irA(Math.max(0, ORDEN.indexOf(FIJA)));
+    return;
+  }
+  if (!r || r.destruido || !r.player.getPlayerState) return;
+  const st = r.player.getPlayerState();
+  if (st === YT.PlayerState.PLAYING) { r.ultimoOk = Date.now(); return; }
+  if (st === YT.PlayerState.PAUSED || st === YT.PlayerState.CUED) r.player.playVideo();
+  if (Date.now() - r.ultimoOk > TRABADA_MS) fallo(r, 'trabada');
+}, VIGILAR_MS);
+
+// Teclado (OBS > Interactuar)
+addEventListener('keydown', e => {
+  if (e.key >= '1' && e.key <= '9') {
+    const p = ORDEN.indexOf(parseInt(e.key, 10) - 1);
+    if (p >= 0) { caidas.delete(ORDEN[p]); irA(p); }
+  } else if (e.key === 'ArrowRight') irA(siguientePos(pos, 1));
+  else if (e.key === 'ArrowLeft') irA(siguientePos(pos, -1));
+  else if (e.key.toLowerCase() === 'p') { pausada = !pausada; programarRotacion(); }
+});
+
+// Arranque
+window.onYouTubeIframeAPIReady = () => irA(pos);
+const api = document.createElement('script');
+api.src = 'https://www.youtube.com/iframe_api';
+api.onerror = () => {
+  mostrarAviso('Sin conexión con YouTube.<small>Se reintenta en 30 segundos.</small>');
+  setTimeout(() => location.reload(), 30000);
+};
+document.head.appendChild(api);
+</script>
+</body>
+</html>
