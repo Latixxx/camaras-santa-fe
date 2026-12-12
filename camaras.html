@@ -30,6 +30,7 @@
     opacity: 0; transition: opacity var(--fundido, 1200ms) ease-in-out;
   }
   .capa.visible { opacity: 1; }
+  .capa.debajo { transition: none; }  /* entra opaca de una, tapada por la cámara que se va */
   .capa .marco {
     position: absolute; inset: 0;
     transform-origin: 50% 100%;
@@ -77,11 +78,15 @@ const ORDEN     = LISTA.length ? LISTA : CAMARAS.map((_, i) => i);
 
 const PRECARGA_MS = 8000;        // la próxima cámara arranca oculta 8 s antes del cambio
 const REVELAR_MS  = 3500;        // espera tras empezar a reproducir (YouTube esconde su título en ese lapso)
-const VIGILAR_MS  = 5000;
-const TRABADA_MS  = 30000;       // si no reproduce en 30 s, se pasa a la siguiente
+const ASENTAR_MS  = 400;         // la nueva se dibuja debajo este rato antes de que empiece el fundido
+const VIGILAR_MS  = 1000;
+const SIN_DATOS_MS = 9000;       // sin video nuevo en 9 s (lo normal es cada 5): la señal se cortó, aunque la imagen siga ~10 s más
+const CONGELADA_MS = 3000;       // imagen quieta 3 s: traer otra cámara ya
+const TRABADA_MS  = 30000;       // quieta 30 s: se da por caída
 const ARRANQUE_MS = 20000;       // si una cámara nueva no arranca en 20 s, se saltea
-const CASTIGO_MS  = 5 * 60000;   // una cámara caída se saltea durante 5 minutos
-const REINTENTO_MS = 30000;      // con todas caídas, se prueba de nuevo cada 30 s
+const CASTIGO_MS  = 5 * 60000;   // una cámara con error o que terminó se saltea durante 5 minutos
+const CASTIGO_CORTE_MS = 60000;  // una que solo perdió la señal, durante 1 minuto
+const REINTENTO_MS = 10000;      // con todas caídas, se prueba de nuevo cada 10 s
 
 document.documentElement.style.setProperty('--fundido', FUNDIDO + 'ms');
 
@@ -134,9 +139,9 @@ function crearReproductor(cam, alListo) {
   const host = document.createElement('div');
   marco.appendChild(host);
   capa.appendChild(marco);
-  document.body.insertBefore(capa, aviso);
+  foto.after(capa);                // siempre debajo de las que ya están: ver mostrar()
 
-  const r = { cam, capa, player: null, listo: false, creado: Date.now(), ultimoOk: Date.now(), revelarT: null, alListo };
+  const r = { cam, capa, player: null, listo: false, creado: Date.now(), ultimoOk: Date.now(), ultimoDato: Date.now(), revelarT: null, alListo };
   r.player = new YT.Player(host, {
     width: '1920', height: '1080', videoId: cam.id,
     playerVars: {
@@ -190,14 +195,24 @@ function mostrar(r) {
   r.alListo = null;
   caidas.delete(CAMARAS.indexOf(r.cam));
   aplicarAudio(r);
+  // Fundido sin pasar por negro: la nueva va debajo ya opaca y solo se desvanece la vieja, que está encima.
+  // (Si las dos cambiaran de opacidad a la vez, a mitad del fundido asomaría el fondo negro.)
+  // Si no hay una vieja que la tape (arranque, o la anterior dio error), la nueva aparece con fundido.
+  const tapada = !!anterior && !anterior.destruido && getComputedStyle(anterior.capa).opacity > 0.99;
+  r.capa.classList.toggle('debajo', tapada);
   r.capa.classList.add('visible');
   ocultarAviso();
+  const espera = tapada ? ASENTAR_MS : 0;
   // Ya tapada por el video: sacar la foto para que no asome en el próximo fundido
-  setTimeout(() => { if (actual === r && !r.fallada) foto.style.backgroundImage = ''; }, FUNDIDO + 300);
+  setTimeout(() => {
+    r.capa.classList.remove('debajo');
+    if (actual === r && !r.fallada) foto.style.backgroundImage = '';
+  }, espera + FUNDIDO + 300);
   if (anterior && anterior !== r) {
+    anterior.saliendo = true;
     try { anterior.player.mute(); } catch (_) {}
-    anterior.capa.classList.remove('visible');
-    setTimeout(() => destruir(anterior), FUNDIDO + 300);
+    setTimeout(() => anterior.capa.classList.remove('debajo', 'visible'), espera);
+    setTimeout(() => destruir(anterior), espera + FUNDIDO + 300);
   }
   programarRotacion();
 }
@@ -251,17 +266,23 @@ function programarRotacion() {
 }
 
 function fallo(r, motivo) {
-  if (r.destruido) return;
+  if (r.destruido || r.saliendo) return;   // la que se está yendo no importa: no cortar el fundido
   console.warn('[camaras]', r.cam.nombre, '→', motivo);
-  caidas.set(CAMARAS.indexOf(r.cam), Date.now() + CASTIGO_MS);
+  const corte = motivo === 'trabada' || motivo === 'no arranca';
+  caidas.set(CAMARAS.indexOf(r.cam), Date.now() + (corte ? CASTIGO_CORTE_MS : CASTIGO_MS));
   if (r === proxima) { destruir(r); proxima = null; return; }
   const p = siguientePos(pos);
   const hayOtra = disponible(ORDEN[p]);
   if (r === actual) {
     r.fallada = true;
-    if (!motivo.startsWith('trabada')) r.capa.classList.remove('visible');   // nunca mostrar la pantalla de error de YouTube
+    if (!corte) r.capa.classList.remove('visible');   // nunca mostrar la pantalla de error de YouTube
     if (cargando) return;                  // ya viene otra en camino
     if (hayOtra) { irA(p); return; }       // la caída se va con el fundido
+    if (corte) {                           // sin ninguna otra: mejor la última imagen que negro
+      clearTimeout(timerReintento);
+      timerReintento = setTimeout(() => irA(p), REINTENTO_MS);
+      return;
+    }
     actual = null;
   }
   if (r === cargando) cargando = null;
@@ -271,23 +292,57 @@ function fallo(r, motivo) {
   timerReintento = setTimeout(() => irA(p), hayOtra ? 0 : REINTENTO_MS);
 }
 
-// Vigilancia: si una cámara no arranca o la del aire se traba, pasar a otra
+// La del aire perdió la señal: traer otra por detrás y cambiar cuando esté lista
+function adelantarCambio(r) {
+  const i = CAMARAS.indexOf(r.cam);
+  caidas.set(i, Date.now() + CASTIGO_CORTE_MS);
+  const p = siguientePos(pos);
+  if (!disponible(ORDEN[p]) || ORDEN[p] === i) { caidas.delete(i); return; }   // no hay otra: esperar a que vuelva
+  console.warn('[camaras]', r.cam.nombre, '→ sin señal, se adelanta el cambio');
+  irA(p);
+  if (cargando) cargando.porCorte = true;
+}
+
+// La señal volvió antes de que hiciera falta cambiar: seguir con la misma
+function recuperada(r) {
+  clearTimeout(timerReintento);
+  if (cargando) { destruir(cargando); cargando = null; }
+  r.fallada = false;
+  caidas.delete(CAMARAS.indexOf(r.cam));
+  pos = Math.max(0, ORDEN.indexOf(CAMARAS.indexOf(r.cam)));
+  programarRotacion();
+}
+
+// Vigilancia: si una cámara no arranca o la del aire pierde la señal, pasar a otra
 setInterval(() => {
   for (const n of [cargando, proxima]) {
     if (n && !n.revelarT && Date.now() - n.creado > ARRANQUE_MS) fallo(n, 'no arranca');
   }
   const r = actual;
-  if (r && r.fallada) return;              // ya se está reemplazando
+  if (!r || r.destruido || !r.player.getPlayerState) return;
+
+  const ahora = Date.now();
+  const tiempo = r.player.getCurrentTime(), bajado = r.player.getVideoLoadedFraction();
+  if (tiempo !== r.tiempo) { r.tiempo = tiempo; r.ultimoOk = ahora; }
+  if (bajado !== r.bajado) { r.bajado = bajado; r.ultimoDato = ahora; }
+  const congelada = ahora - r.ultimoOk > CONGELADA_MS;
+  const sinDatos  = ahora - r.ultimoDato > SIN_DATOS_MS;
+  const sana = !congelada && !sinDatos;
+
+  if (r.fallada) {                         // ya se está reemplazando, salvo que haya vuelto sola
+    if (sana && r.capa.classList.contains('visible')) recuperada(r);
+    return;
+  }
+  if (sana && cargando && cargando.porCorte) { recuperada(r); return; }
   // Modo ?cam=N: si se tuvo que pasar a otra cámara, volver a la elegida cuando se recupere
-  if (FIJA !== null && !ROTAR_SEG && r && r.cam !== CAMARAS[FIJA] && disponible(FIJA) && !proxima && !cargando) {
+  if (FIJA !== null && !ROTAR_SEG && r.cam !== CAMARAS[FIJA] && disponible(FIJA) && !proxima && !cargando) {
     irA(Math.max(0, ORDEN.indexOf(FIJA)));
     return;
   }
-  if (!r || r.destruido || !r.player.getPlayerState) return;
   const st = r.player.getPlayerState();
-  if (st === YT.PlayerState.PLAYING) { r.ultimoOk = Date.now(); return; }
   if (st === YT.PlayerState.PAUSED || st === YT.PlayerState.CUED) r.player.playVideo();
-  if (Date.now() - r.ultimoOk > TRABADA_MS) fallo(r, 'trabada');
+  if (ahora - r.ultimoOk > TRABADA_MS) fallo(r, 'trabada');
+  else if (!sana && !cargando) adelantarCambio(r);
 }, VIGILAR_MS);
 
 // Teclado (OBS > Interactuar)
