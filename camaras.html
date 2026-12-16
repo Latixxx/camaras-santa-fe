@@ -1,21 +1,25 @@
 <!DOCTYPE html>
 <!--
-  LT9 · Cámaras en vivo de Santa Fe capital (imagen limpia, para OBS)
-  -------------------------------------------------------------------
-  Fuente Navegador de OBS, 1920x1080. Tiene que abrirse por http (no file://),
-  si no YouTube muestra "Error 153". Ver LEEME.txt.
+  LT9 · Cámaras en vivo de Santa Fe capital (imagen limpia, para vMix / OBS)
+  -------------------------------------------------------------------------
+  URL única:  https://latixxx.github.io/camaras-santa-fe/camaras.html   (1920 x 1080)
+  Cámaras de I-Net Servicios de Red, usadas con su permiso (dic. 2026).
 
-  Parámetros de la URL (se pueden combinar con &):
-    ?cam=2          deja fija la cámara 2 (sin rotar)
-    ?rotar=60       rota entre todas las cámaras cada 60 segundos (por defecto: 60)
-    ?rotar=0        no rota (se queda en la cámara 1, o en la de ?cam=)
+  Al aire nunca se ve nada de YouTube (ni título, ni logo, ni ruedita de carga, ni pantallas de error)
+  ni carteles de la página. Cada cámara se prueba escondida antes de salir; la que se corta se va
+  de la rotación y se la vuelve a probar (escondida) cada vez más espaciado: 1, 2, 4, 8, 16 y 20 minutos.
+
+  Parámetros de la URL (se combinan con &):
+    ?cam=2          deja fija la cámara 2 (si se corta pasa a otra y vuelve sola cuando se recupera)
+    ?rotar=60       rota entre las cámaras cada 60 segundos (por defecto: 60). ?rotar=0 no rota
     ?camaras=1,3    rota solo entre esas cámaras
     ?audio=1        con sonido (por defecto va muda)
     ?recorte=0      no recorta el borde de arriba (ahí está la hora que graba la cámara)
     ?fundido=1500   duración del fundido entre cámaras, en milisegundos (por defecto: 1200)
+    ?marca=0        sin la marca de agua de I-Net
+    ?marca_x=13&marca_y=12   posición de la marca: % del ancho desde la derecha y % del alto desde arriba
 
-  Teclado (en OBS: clic derecho en la fuente > Interactuar):
-    1-9  cámara    ← →  anterior / siguiente    P  pausa o reanuda la rotación
+  Teclado (vMix/OBS: interactuar con la fuente):  1-9 cámara · ← → anterior / siguiente · P pausa la rotación
 -->
 <html lang="es">
 <head>
@@ -24,120 +28,147 @@
 <title>LT9 · Cámaras Santa Fe</title>
 <link rel="icon" href="data:,">
 <style>
-  html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; background: #000; }
-  .capa {
-    position: absolute; inset: 0; overflow: hidden;
-    opacity: 0; transition: opacity var(--fundido, 1200ms) ease-in-out;
-  }
-  .capa.visible { opacity: 1; }
-  .capa.debajo { transition: none; }  /* entra opaca de una, tapada por la cámara que se va */
-  .capa .marco {
-    position: absolute; inset: 0;
-    transform-origin: 50% 100%;
-    pointer-events: none;            /* sin hover: YouTube no muestra controles ni título */
-  }
+  html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; background: #000; cursor: none; }
+  .capa { position: absolute; inset: 0; overflow: hidden; opacity: 0; z-index: 0; pointer-events: none; }
+  .capa .marco { position: absolute; inset: 0; transform-origin: 50% 100%; }
   .capa iframe { width: 100%; height: 100%; border: 0; display: block; pointer-events: none; }
-  #foto {                            /* foto fija de la cámara mientras carga el video (en vez de negro) */
-    position: absolute; inset: 0; transform-origin: 50% 100%;
-    background: center / cover no-repeat;
+  #tapa {                              /* foto de la cámara: tapa el corte mientras llega otra (nunca negro ni ruedita) */
+    position: absolute; inset: 0; opacity: 0; z-index: 0;
+    transform-origin: 50% 100%; background: center / cover no-repeat;
   }
-  #aviso {
-    position: absolute; inset: 0; display: none; align-items: center; justify-content: center;
-    color: #fff; font: 600 34px/1.4 system-ui, sans-serif; text-align: center; padding: 80px;
-    background: #111;
+  #marca {
+    position: absolute; z-index: 2147483647; pointer-events: none; white-space: nowrap;
+    right: var(--marca-x, 13vw); top: var(--marca-y, 12vh);
+    font: 600 1.3vw/1 "Segoe UI", system-ui, sans-serif; letter-spacing: .03em;
+    color: #fff; opacity: .5; text-shadow: 0 .08vw .25vw rgba(0, 0, 0, .7);
   }
-  #aviso small { display: block; font-weight: 400; font-size: 24px; opacity: .75; margin-top: 18px; }
 </style>
 </head>
 <body>
-<div id="foto"></div>
-<div id="aviso"></div>
+<div id="tapa"></div>
+<div id="marca">I-Net Servicios de Red</div>
 
 <script>
+'use strict';
 /* ===================== CÁMARAS ===================== */
-// Para agregar una: copiar una línea y cambiar el id (lo que va después de watch?v= en YouTube).
-// recorte: cuánto se agranda la imagen desde abajo para esconder la hora que graba la cámara arriba.
+// I-Net reinicia las transmisiones y cada reinicio tiene un ID nuevo: los IDs al día los busca GitHub cada 10 min
+// (buscar-camaras.py) y quedan en camaras.json; los de acá son de respaldo. Para sumar una cámara: una línea acá
+// (clave nueva) y otra en buscar-camaras.py. recorte: cuánto se agranda la imagen desde abajo para esconder la hora.
 const CAMARAS = [
-  { id: 'njomUdoeECk', nombre: 'Av. Aristóbulo del Valle 6726 (A.C.A.V.)', recorte: 1.08 },
-  { id: 'o2OXHQD0Lpc', nombre: 'Vecinal Belgrano · Boneo 3050',            recorte: 1.08 },
-  { id: 'u7Kqh1SNdpk', nombre: 'Barrio Los Troncos · Gorriti 6700',         recorte: 1.08 },
+  { clave: 'aristobulo', id: '4_5GKoR1aiQ', nombre: 'Av. Aristóbulo del Valle 6726 (A.C.A.V.)', recorte: 1.08 },
+  { clave: 'belgrano',   id: 'o2OXHQD0Lpc', nombre: 'Vecinal Belgrano · Boneo 3050',            recorte: 1.08 },  // la más estable
+  { clave: 'troncos',    id: 'u7Kqh1SNdpk', nombre: 'Barrio Los Troncos · Gorriti 6700',         recorte: 1.08 },  // 60 GHz: se corta con lluvia
 ];
+const IDS_URL = 'https://raw.githubusercontent.com/Latixxx/camaras-santa-fe/main/camaras.json';
 /* =================================================== */
 
 const q = new URLSearchParams(location.search);
 const num = (k, def) => { const v = parseFloat(q.get(k)); return Number.isFinite(v) ? v : def; };
 
-const FIJA      = q.has('cam') ? Math.max(1, Math.min(CAMARAS.length, num('cam', 1))) - 1 : null;
+const FIJA      = q.has('cam') ? Math.max(1, Math.min(CAMARAS.length, Math.round(num('cam', 1)))) - 1 : null;
 const ROTAR_SEG = FIJA !== null && !q.has('rotar') ? 0 : Math.max(0, num('rotar', 60));
 const AUDIO     = q.get('audio') === '1';
 const RECORTE   = q.get('recorte') !== '0';
 const FUNDIDO   = Math.max(0, num('fundido', 1200));
 const LISTA     = (q.get('camaras') || '')
   .split(',').map(s => parseInt(s, 10) - 1).filter(i => i >= 0 && i < CAMARAS.length);
-const ORDEN     = LISTA.length ? LISTA : CAMARAS.map((_, i) => i);
+const ORDEN     = LISTA.length ? [...new Set(LISTA)] : CAMARAS.map((_, i) => i);
+if (FIJA !== null && !ORDEN.includes(FIJA)) ORDEN.unshift(FIJA);
+
+const marca = document.getElementById('marca');
+if (q.get('marca') === '0') marca.remove();
+if (q.has('marca_x')) marca.style.setProperty('--marca-x', num('marca_x', 13) + 'vw');
+if (q.has('marca_y')) marca.style.setProperty('--marca-y', num('marca_y', 12) + 'vh');
 
 // El navegador interno de vMix 29 es Chromium 115 (2023): ahí YouTube corta cada reproductor a los ~48 s de cargado
-// ("error 5", pantalla negra), aunque la señal esté bien. En navegadores actuales no pasa. Para que no se vea, en
-// motores viejos cada reproductor se reemplaza a los 35 s de vida (por otra cámara, o por la misma si está fija).
+// ("error 5", negro). En motores viejos cada reproductor se reemplaza antes (por otra cámara, o por la misma si está
+// fija). En navegadores actuales no pasa, y ahí la próxima cámara se tiene siempre lista, escondida, por si se corta la del aire.
 const MOTOR       = parseInt((navigator.userAgent.match(/Chrome\/(\d+)/) || [])[1], 10) || 999;
 const MOTOR_VIEJO = MOTOR < 130;
-const VIDA_MS     = MOTOR_VIEJO ? 35000 : Infinity;
+const VIDA_MS     = 38000;       // motor viejo: edad a la que se cambia el reproductor del aire
+const LIMITE_MS   = 43000;       // motor viejo: si no llegó el reemplazo, se tapa con la foto antes del corte de los 48 s
+const PRECARGA_MS = 13000;       // motor viejo: la próxima arranca escondida este rato antes del cambio
 
-const PRECARGA_MS = 12000;       // la próxima cámara arranca oculta 12 s antes del cambio: da tiempo a probar otra si falla
-const REVELAR_MS  = 3500;        // espera tras empezar a reproducir (YouTube esconde su título en ese lapso)
-const ASENTAR_MS  = 400;         // la nueva se dibuja debajo este rato antes de que empiece el fundido
-const VIGILAR_MS  = 1000;
-const CONGELADA_MS = 2500;       // imagen quieta 2,5 s: traer otra cámara ya (la última imagen queda puesta mientras tanto)
-const TRABADA_MS  = 30000;       // quieta 30 s: se da por caída
-const ARRANQUE_MS = 7000;        // si una cámara nueva no arranca en 7 s, se saltea (lo normal es 1 o 2)...
-const ARRANQUE_SOLA_MS = 20000;  // ...salvo que no haya otra al aire: ahí se espera más
-const CASTIGO_MS  = 5 * 60000;   // una cámara con error o que terminó se saltea durante 5 minutos
-const CASTIGO_CORTE_MS = 60000;  // una que solo perdió la señal, durante 1 minuto
-const REINTENTO_MS = 10000;      // con todas caídas, se prueba de nuevo cada 10 s
+const PASO_MS      = 250;        // cada cuánto se revisa todo
+const ARRANQUE_MS  = 15000;      // una cámara escondida que no llega a estar lista en este tiempo, se descarta
+const PRUEBA_MS    = 5000;       // tiene que andar fluida este rato antes de salir (YouTube esconde su título en ese lapso)
+const QUIETA_MS    = 1800;       // sin avanzar este rato = cortada (escondida o al aire)
+const CARGANDO_MS  = 700;        // al aire, "cargando" de YouTube más de esto = cortada (antes de que aparezca la ruedita)
+const VUELVE_MS    = 4000;       // una tapada que vuelve a andar fluida este rato se destapa (si no llegó otra)
+const RAPIDO_MS    = 350;        // fundido de emergencia
+const REINTENTO_MS = 10000;      // sin ninguna cámara disponible, se prueba de nuevo cada 10 s
+const CASTIGO_MS   = 60000;      // una cámara cortada se saltea 1 min; si se vuelve a cortar 2, 4, 8, 16, hasta 20 min
+const CASTIGO_MAX  = 20 * 60000;
+const OLVIDO_MS    = 30 * 60000; // 30 min sin cortes: se olvidan los cortes anteriores
+const FOTO_MS      = 3 * 60000;  // cada cuánto se actualiza la foto de la cámara del aire
 
-document.documentElement.style.setProperty('--fundido', FUNDIDO + 'ms');
+const log = (...a) => console.log('[camaras]', new Date().toTimeString().slice(0, 8), ...a);
+const idx = r => CAMARAS.indexOf(r.cam);
 
-const aviso = document.getElementById('aviso');
-function mostrarAviso(html) { aviso.innerHTML = html; aviso.style.display = 'flex'; }
-function ocultarAviso() { aviso.style.display = 'none'; }
-
-if (location.protocol === 'file:') {
-  mostrarAviso('Esta página se está abriendo como archivo (file://) y YouTube la bloquea (Error 153).' +
-    '<small>Abrí INICIAR-CAMARAS.bat y poné en OBS la URL http://localhost:8765/camaras.html — ver LEEME.txt</small>');
+/* ---------- salud de cada cámara ---------- */
+const salud = CAMARAS.map(() => ({ hasta: 0, cortes: 0, ultimo: 0 }));
+const disponible = i => salud[i].hasta <= Date.now();
+function castigar(i, motivo) {
+  const s = salud[i], ahora = Date.now();
+  if (ahora - s.ultimo > OLVIDO_MS) s.cortes = 0;
+  s.cortes++; s.ultimo = ahora;
+  const ms = Math.min(CASTIGO_MS * 2 ** (s.cortes - 1), CASTIGO_MAX);
+  s.hasta = ahora + ms;
+  log(CAMARAS[i].nombre, '→', motivo, '· afuera', Math.round(ms / 60000), 'min');
 }
 
-const caidas = new Map();        // índice de cámara -> hasta cuándo se saltea
-let pos = FIJA !== null ? Math.max(0, ORDEN.indexOf(FIJA)) : 0;
-let actual = null;               // reproductor al aire
-let proxima = null;              // reproductor precargándose
-let cargando = null;             // reproductor que sale al aire apenas arranque
-let pausada = false;
-let timerCambio = null, timerPrecarga = null, timerReintento = null;
-
-const disponible = i => (caidas.get(i) || 0) < Date.now();
-
-// Foto fija que YouTube actualiza del vivo: tapa el negro mientras el video carga
-const foto = document.getElementById('foto');
-function ponerFoto(cam) {
+/* ---------- foto de cada cámara (la que YouTube saca del vivo) ---------- */
+const tapa = document.getElementById('tapa');
+const fotos = new Map();         // índice -> { url, cuando }
+const pidiendo = new Set();
+function pedirFoto(i, alTener) {
+  const f = fotos.get(i);
+  if (f && Date.now() - f.cuando < FOTO_MS) { if (alTener) alTener(); return; }
+  if (pidiendo.has(i) && !alTener) return;
+  pidiendo.add(i);
   const img = new Image();
   img.onload = () => {
-    if (img.naturalWidth < 400 || !cargando || cargando.cam !== cam) return;   // no hay foto, o ya no hace falta
-    foto.style.transform = RECORTE && cam.recorte > 1 ? `scale(${cam.recorte})` : '';
-    foto.style.backgroundImage = `url("${img.src}")`;
+    pidiendo.delete(i);
+    if (img.naturalWidth < 1000) return;              // sin foto en alta: mejor nada
+    fotos.set(i, { url: img.src, cuando: Date.now(), img });
+    if (alTener) alTener();
   };
-  img.src = `https://i.ytimg.com/vi/${cam.id}/maxresdefault_live.jpg?t=${Math.floor(Date.now() / 60000)}`;
+  img.onerror = () => pidiendo.delete(i);
+  img.src = `https://i.ytimg.com/vi/${CAMARAS[i].id}/maxresdefault_live.jpg?t=${Math.floor(Date.now() / 60000)}`;
+}
+let z = 1;
+let tapada = false;
+function cubrir(i, ms) {         // pone la foto de la cámara i arriba de todo; false si no hay foto
+  const f = fotos.get(i);
+  if (!f) return false;
+  tapa.style.transition = 'none';
+  tapa.style.backgroundImage = `url("${f.url}")`;
+  tapa.style.transform = RECORTE && CAMARAS[i].recorte > 1 ? `scale(${CAMARAS[i].recorte})` : '';
+  tapa.style.zIndex = ++z;
+  void tapa.offsetWidth;
+  tapa.style.transition = ms ? `opacity ${ms}ms ease-in-out` : 'none';
+  tapa.style.opacity = 1;
+  tapada = true;
+  return true;
+}
+function destapar(ms) {
+  tapa.style.transition = ms ? `opacity ${ms}ms ease-in-out` : 'none';
+  tapa.style.opacity = 0;
+  tapada = false;
 }
 
-function siguientePos(desde, paso = 1) {
-  const n = ORDEN.length;
-  for (let k = 1; k <= n; k++) {
-    const p = ((desde + paso * k) % n + n) % n;
-    if (disponible(ORDEN[p])) return p;
-  }
-  return ((desde + paso) % n + n) % n;   // todas caídas: probar igual
-}
+/* ---------- reproductores ---------- */
+let aire = null;                 // el que está al aire
+let reserva = null;              // el que se está probando / esperando escondido
+let pos = FIJA !== null ? ORDEN.indexOf(FIJA) : 0;
+let pausada = false;
+let cambioEn = Infinity;         // cuándo toca rotar
+let reservaEn = 0;               // cuándo crear la próxima reserva
+let urgente = false;             // cambiar apenas haya una lista (pedido a mano)
+let ocupadoHasta = 0;            // no cambiar en medio de un fundido
 
-function crearReproductor(cam, alListo) {
+function crearReproductor(i) {
+  const cam = CAMARAS[i];
   const capa = document.createElement('div');
   capa.className = 'capa';
   const marco = document.createElement('div');
@@ -146,35 +177,27 @@ function crearReproductor(cam, alListo) {
   const host = document.createElement('div');
   marco.appendChild(host);
   capa.appendChild(marco);
-  foto.after(capa);                // siempre debajo de las que ya están: ver mostrar()
+  document.body.insertBefore(capa, tapa);
 
-  const r = { cam, capa, player: null, listo: false, creado: Date.now(), ultimoOk: Date.now(), revelarT: null, alListo };
+  const ahora = Date.now();
+  const r = { cam, capa, creado: ahora, t: -1, avance: ahora, fluidoDesde: 0, cargandoDesde: 0,
+              lista: false, error: null, caida: false, destruido: false };
   r.player = new YT.Player(host, {
     width: '1920', height: '1080', videoId: cam.id,
     playerVars: {
       autoplay: 1, mute: 1, controls: 0, disablekb: 1, fs: 0, rel: 0,
-      iv_load_policy: 3, playsinline: 1, cc_load_policy: 0,
+      iv_load_policy: 3, playsinline: 1, cc_load_policy: 0, modestbranding: 1,
       origin: location.origin,
     },
     events: {
-      onReady: e => { e.target.mute(); e.target.playVideo(); },
+      onReady: e => { try { e.target.mute(); e.target.playVideo(); } catch (_) {} },
       onStateChange: e => {
-        if (e.data === YT.PlayerState.PLAYING) {
-          r.ultimoOk = Date.now();
-          if (!r.listo && !r.revelarT) {
-            r.revelarT = setTimeout(() => { r.listo = true; if (r.alListo) r.alListo(r); }, REVELAR_MS);
-          }
-        } else if (e.data === YT.PlayerState.ENDED) {
-          fallo(r, 'terminó la transmisión');
-        }
+        if (e.data === YT.PlayerState.BUFFERING) { if (!r.cargandoDesde) r.cargandoDesde = Date.now(); }
+        else r.cargandoDesde = 0;
+        if (e.data === YT.PlayerState.ENDED) r.error = r.error || 'terminó la transmisión';
+        if (e.data === YT.PlayerState.PAUSED || e.data === YT.PlayerState.CUED) { try { e.target.playVideo(); } catch (_) {} }
       },
-      onError: e => {
-        if (e.data === 153) {
-          mostrarAviso('YouTube no recibe el origen de la página (Error 153).' +
-            '<small>Abrila por http://localhost:8765/camaras.html con INICIAR-CAMARAS.bat — ver LEEME.txt</small>');
-        }
-        fallo(r, 'error ' + e.data);
-      },
+      onError: e => { r.error = r.error || 'error ' + e.data; },
     },
   });
   return r;
@@ -183,219 +206,213 @@ function crearReproductor(cam, alListo) {
 function destruir(r) {
   if (!r || r.destruido) return;
   r.destruido = true;
-  clearTimeout(r.revelarT);
   try { r.player.destroy(); } catch (_) {}
   r.capa.remove();
 }
 
-function aplicarAudio(r) {
-  try {
-    if (AUDIO) { r.player.unMute(); r.player.setVolume(100); } else r.player.mute();
-  } catch (_) {}
-}
-
-function mostrar(r) {
-  if (r.destruido) return;
-  const anterior = actual;
-  actual = r;
-  if (cargando === r) cargando = null;
-  r.alListo = null;
-  caidas.delete(CAMARAS.indexOf(r.cam));
-  aplicarAudio(r);
-  // Fundido sin pasar por negro: la nueva va debajo ya opaca y solo se desvanece la vieja, que está encima.
-  // (Si las dos cambiaran de opacidad a la vez, a mitad del fundido asomaría el fondo negro.)
-  // Si no hay una vieja que la tape (arranque, o la anterior dio error), la nueva aparece con fundido.
-  const tapada = !!anterior && !anterior.destruido && getComputedStyle(anterior.capa).opacity > 0.99;
-  r.capa.classList.toggle('debajo', tapada);
-  r.capa.classList.add('visible');
-  ocultarAviso();
-  const espera = tapada ? ASENTAR_MS : 0;
-  // Ya tapada por el video: sacar la foto para que no asome en el próximo fundido
-  setTimeout(() => {
-    r.capa.classList.remove('debajo');
-    if (actual === r && !r.fallada) foto.style.backgroundImage = '';
-  }, espera + FUNDIDO + 300);
-  if (anterior && anterior !== r) {
-    anterior.saliendo = true;
-    try { anterior.player.mute(); } catch (_) {}
-    setTimeout(() => anterior.capa.classList.remove('debajo', 'visible'), espera);
-    setTimeout(() => destruir(anterior), espera + FUNDIDO + 300);
-  }
-  programarRotacion();
-}
-
-// Sale al aire ya, o apenas esté lista (mientras tanto sigue la cámara anterior, o la foto)
-function poner(r) {
-  if (r.listo) { mostrar(r); return; }
-  r.alListo = mostrar;
-  cargando = r;
-  if (!actual || actual.fallada) ponerFoto(r.cam);
-}
-
-function irA(nuevaPos) {
-  clearTimeout(timerCambio); clearTimeout(timerPrecarga); clearTimeout(timerReintento);
-  const cam = CAMARAS[ORDEN[nuevaPos]];
-  pos = nuevaPos;
-  if (cargando) {
-    if (cargando.cam === cam) return;          // ya está en camino
-    destruir(cargando); cargando = null;
-  }
-  if (proxima && proxima.cam === cam) {
-    const r = proxima; proxima = null;
-    poner(r);
-    return;
-  }
-  if (proxima) { destruir(proxima); proxima = null; }
-  if (actual && actual.cam === cam && !actual.destruido && !actual.fallada && !MOTOR_VIEJO) { programarRotacion(); return; }
-  poner(crearReproductor(cam, null));
+// ¿Avanza? El reloj del video tiene que moverse
+function medir(r, ahora) {
+  let t = -1;
+  try { t = r.player.getCurrentTime ? r.player.getCurrentTime() : -1; } catch (_) {}
+  if (typeof t === 'number' && t > r.t) {
+    if (r.t >= 0 && !r.fluidoDesde) r.fluidoDesde = ahora;
+    r.t = t; r.avance = ahora;
+  } else if (ahora - r.avance > QUIETA_MS) r.fluidoDesde = 0;
+  if (r.cargandoDesde && ahora - r.cargandoDesde > CARGANDO_MS) r.fluidoDesde = 0;
 }
 
 const rota = () => ROTAR_SEG > 0 && !pausada && ORDEN.length > 1;
 
-// Cuál viene después: la siguiente si rota; si no, la misma (o la elegida con ?cam=, cuando vuelve a andar)
-function posProxima() {
-  if (rota()) {
-    const p = siguientePos(pos);
-    return disponible(ORDEN[p]) ? p : pos;
+// Próxima disponible en el orden, salteando "excluir"
+function siguiente(desde, excluir, paso = 1) {
+  const n = ORDEN.length;
+  for (let k = 1; k <= n; k++) {
+    const i = ORDEN[((desde + paso * k) % n + n) % n];
+    if (i !== excluir && disponible(i)) return i;
   }
-  return FIJA !== null && disponible(FIJA) ? Math.max(0, ORDEN.indexOf(FIJA)) : pos;
+  return null;
 }
 
-function precargar() {
-  clearTimeout(timerPrecarga);
-  if (cargando) return;
-  const p = posProxima();
-  if (actual && CAMARAS[ORDEN[p]] === actual.cam && !MOTOR_VIEJO) return;   // no hay otra disponible
-  if (proxima) destruir(proxima);
-  proxima = crearReproductor(CAMARAS[ORDEN[p]], null);
-  proxima.pos = p;
+// Qué cámara probar escondida ahora (null = ninguna)
+function elegir() {
+  const sana = aire && !aire.caida ? idx(aire) : null;
+  if (FIJA !== null && disponible(FIJA) && sana !== FIJA) return FIJA;                // volver a la elegida
+  if (sana !== null && !rota()) return MOTOR_VIEJO ? sana : siguiente(pos, sana);     // renovar / repuesto
+  const otra = siguiente(pos, sana);
+  if (otra !== null) return otra;
+  if (sana !== null) return MOTOR_VIEJO ? sana : null;
+  // nada sano al aire y todas castigadas: probar igual la que se recupera antes (no se ve)
+  return ORDEN.reduce((a, b) => (salud[b].hasta < salud[a].hasta ? b : a));
 }
 
-function programarRotacion() {
-  clearTimeout(timerCambio); clearTimeout(timerPrecarga);
-  let ms = rota() ? ROTAR_SEG * 1000 : Infinity;
-  if (MOTOR_VIEJO && actual) ms = Math.min(ms, Math.max(0, VIDA_MS - (Date.now() - actual.creado)));
-  if (ms === Infinity) return;
-  timerPrecarga = setTimeout(precargar, Math.max(0, ms - PRECARGA_MS));
-  timerCambio = setTimeout(() => {
-    if (!proxima) precargar();
-    if (!proxima) { programarRotacion(); return; }
-    const r = proxima; proxima = null; pos = r.pos;
-    poner(r);
-  }, ms);
+function crearReserva() {
+  const i = elegir();
+  if (i === null) { reservaEn = Date.now() + REINTENTO_MS; return; }
+  reserva = crearReproductor(i);
+  log('probando:', CAMARAS[i].nombre);
+  // arranque: la foto de la cámara en vez de negro
+  pedirFoto(i, () => { if (!aire && !tapada && reserva && idx(reserva) === i) cubrir(i, FUNDIDO); });
 }
 
-function fallo(r, motivo) {
-  if (r.destruido || r.saliendo) return;   // la que se está yendo no importa: no cortar el fundido
-  console.warn('[camaras]', r.cam.nombre, '→', motivo);
-  const corte = motivo === 'trabada' || motivo === 'no arranca' || motivo === 'error 5';
-  caidas.set(CAMARAS.indexOf(r.cam), Date.now() + (corte ? CASTIGO_CORTE_MS : CASTIGO_MS));
-  if (r === proxima) {                     // falló antes de salir al aire: probar otra
-    destruir(r); proxima = null;
-    clearTimeout(timerPrecarga);
-    timerPrecarga = setTimeout(precargar, 500);
-    return;
-  }
-  const p = siguientePos(pos);
-  const hayOtra = disponible(ORDEN[p]);
-  if (r === actual) {
-    r.fallada = true;
-    if (motivo !== 'trabada') r.capa.classList.remove('visible');   // nunca mostrar la pantalla de error de YouTube
-    if (cargando) return;                  // ya viene otra en camino
-    if (hayOtra) { irA(p); return; }       // la caída se va con el fundido
-    if (motivo === 'trabada') {            // sin ninguna otra: mejor la última imagen que negro
-      clearTimeout(timerReintento);
-      timerReintento = setTimeout(() => irA(p), REINTENTO_MS);
-      return;
-    }
-    actual = null;
-  }
-  if (r === cargando) cargando = null;
-  destruir(r);
-  if (actual && !actual.fallada) { irA(p); return; }   // la del aire sigue bien: seguir rotando
-  clearTimeout(timerReintento);
-  timerReintento = setTimeout(() => irA(p), hayOtra ? 0 : REINTENTO_MS);
+function descartarReserva(motivo) {
+  if (motivo) castigar(idx(reserva), motivo);
+  destruir(reserva);
+  reserva = null;
+  reservaEn = Date.now() + (motivo ? 500 : 0);
 }
 
-// La del aire se quedó quieta: traer otra por detrás y cambiar cuando esté lista
-function adelantarCambio(r) {
-  if (proxima) {                           // ya hay una en camino: que entre apenas esté lista
-    const n = proxima; proxima = null; pos = n.pos;
-    clearTimeout(timerCambio); clearTimeout(timerPrecarga);
-    poner(n);
-    if (cargando) cargando.porCorte = true;
-    return;
-  }
-  const i = CAMARAS.indexOf(r.cam);
-  caidas.set(i, Date.now() + CASTIGO_CORTE_MS);
-  const p = siguientePos(pos);
-  if (!disponible(ORDEN[p]) || ORDEN[p] === i) { caidas.delete(i); return; }   // no hay otra: esperar a que vuelva
-  console.warn('[camaras]', r.cam.nombre, '→ imagen quieta, se adelanta el cambio');
-  irA(p);
-  if (cargando) cargando.porCorte = true;
-}
-
-// La señal volvió antes de que hiciera falta cambiar: seguir con la misma
-function recuperada(r) {
-  clearTimeout(timerReintento);
-  if (cargando) { destruir(cargando); cargando = null; }
-  r.fallada = false;
-  caidas.delete(CAMARAS.indexOf(r.cam));
-  pos = Math.max(0, ORDEN.indexOf(CAMARAS.indexOf(r.cam)));
-  programarRotacion();
-}
-
-// Vigilancia: si una cámara no arranca o la del aire pierde la señal, pasar a otra
-setInterval(() => {
-  for (const n of [cargando, proxima]) {
-    if (!n) continue;
-    if (!n.revelarT) { if (Date.now() - n.creado > (actual && !actual.fallada ? ARRANQUE_MS : ARRANQUE_SOLA_MS)) fallo(n, 'no arranca'); continue; }
-    const t = n.player.getCurrentTime();   // arrancó, pero se frenó antes de salir al aire
-    if (t !== n.tiempo) { n.tiempo = t; n.ultimoOk = Date.now(); }
-    else if (Date.now() - n.ultimoOk > CONGELADA_MS) fallo(n, 'trabada');
-  }
-  const r = actual;
-  if (!r || r.destruido || !r.player.getPlayerState) return;
-
+function salirAlAire(r, ms) {
+  const viejo = aire;
+  aire = r; reserva = null; urgente = false;
+  const i = idx(r);
+  if (ORDEN.includes(i)) pos = ORDEN.indexOf(i);
+  try { if (AUDIO) { r.player.unMute(); r.player.setVolume(100); } else r.player.mute(); } catch (_) {}
+  if (viejo) try { viejo.player.mute(); } catch (_) {}
+  // La nueva entra arriba de todo con fundido; la vieja (o la foto) queda entera abajo: nunca pasa por negro
+  r.capa.style.zIndex = ++z;
+  r.capa.style.transition = ms ? `opacity ${ms}ms ease-in-out` : 'none';
+  r.capa.style.opacity = 1;
+  ocupadoHasta = Date.now() + ms + 150;
+  setTimeout(() => {
+    if (viejo && viejo !== aire) destruir(viejo);
+    if (aire === r && !r.caida) destapar(0);
+  }, ms + 150);
+  log('al aire:', r.cam.nombre);
+  // Próximo cambio y próxima reserva
   const ahora = Date.now();
-  const tiempo = r.player.getCurrentTime();
-  if (tiempo !== r.tiempo) { r.tiempo = tiempo; r.ultimoOk = ahora; }
-  const sana = ahora - r.ultimoOk <= CONGELADA_MS;
+  cambioEn = rota() ? ahora + ROTAR_SEG * 1000 : Infinity;
+  if (MOTOR_VIEJO) cambioEn = Math.min(cambioEn, r.creado + VIDA_MS);
+  reservaEn = MOTOR_VIEJO ? cambioEn - PRECARGA_MS : ahora + ms + 1000;
+  pedirFoto(i);
+}
 
-  if (r.fallada) {                         // ya se está reemplazando, salvo que haya vuelto sola
-    if (sana && r.capa.classList.contains('visible')) recuperada(r);
+// La del aire se cortó (o, en motor viejo, se le acaba la vida): reemplazarla ya sin que se vea nada de YouTube
+function emergencia(motivo) {
+  const r = aire, i = idx(r);
+  r.caida = true;
+  try { r.player.mute(); } catch (_) {}
+  const ms = r.error ? 0 : RAPIDO_MS;                 // pantalla de error de YouTube: corte seco, sin fundido
+  if (reserva && reserva.lista) {                     // hay otra lista: sale ya
+    if (motivo !== 'vida' && idx(reserva) !== i) castigar(i, motivo);
+    salirAlAire(reserva, ms);
     return;
   }
-  if (sana && cargando && cargando.porCorte) { recuperada(r); return; }
-  // Modo ?cam=N: si se tuvo que pasar a otra cámara, volver a la elegida cuando se recupere
-  if (FIJA !== null && !ROTAR_SEG && r.cam !== CAMARAS[FIJA] && disponible(FIJA) && !proxima && !cargando) {
-    irA(Math.max(0, ORDEN.indexOf(FIJA)));
-    return;
-  }
-  const st = r.player.getPlayerState();
-  if (st === YT.PlayerState.PAUSED || st === YT.PlayerState.CUED) r.player.playVideo();
-  if (ahora - r.ultimoOk > TRABADA_MS) fallo(r, 'trabada');
-  else if (!sana && !cargando) adelantarCambio(r);
-}, VIGILAR_MS);
+  if (motivo !== 'vida') castigar(i, motivo);
+  if (!cubrir(i, ms) && r.error) { r.capa.style.transition = 'none'; r.capa.style.opacity = 0; }
+  // si se estaba probando la misma cámara y hay otra, mejor probar la otra
+  if (reserva && idx(reserva) === i && motivo !== 'vida' && siguiente(pos, i) !== null) descartarReserva(null);
+  if (!reserva) reservaEn = 0;
+}
 
-// Teclado (OBS > Interactuar)
+// Ciclo principal
+function paso() {
+  const ahora = Date.now();
+  if (aire) medir(aire, ahora);
+  if (reserva) medir(reserva, ahora);
+
+  // 1. La reserva (escondida): tiene que arrancar y andar fluida; si no, se descarta sin que se vea
+  if (reserva) {
+    const r = reserva;
+    if (r.error) descartarReserva(r.error);
+    else if (!r.lista) {
+      if (r.fluidoDesde && ahora - r.fluidoDesde >= PRUEBA_MS) { r.lista = true; log('lista:', r.cam.nombre); }
+      else if (ahora - r.creado > ARRANQUE_MS) descartarReserva('no arranca');
+    } else if (ahora - r.avance > QUIETA_MS * 2) descartarReserva('se cortó esperando');
+    else if (MOTOR_VIEJO && ahora - r.creado > LIMITE_MS - 5000) descartarReserva(null);   // se le pasó la vida esperando
+  }
+
+  // 2. La del aire
+  if (aire && !aire.caida) {
+    const r = aire;
+    if (r.error) emergencia(MOTOR_VIEJO && ahora - r.creado > VIDA_MS - 3000 ? 'vida' : r.error);
+    else if (ahora - r.avance > QUIETA_MS) emergencia('imagen quieta');
+    else if (r.cargandoDesde && ahora - r.cargandoDesde > CARGANDO_MS) emergencia('cargando');
+    else if (MOTOR_VIEJO && ahora - r.creado > LIMITE_MS) emergencia('vida');
+  } else if (aire && aire.caida) {
+    const r = aire;
+    if (r.error && !tapada) { r.capa.style.transition = 'none'; r.capa.style.opacity = 0; }   // nunca la pantalla de error
+    if (r.error || (MOTOR_VIEJO && ahora - r.creado > LIMITE_MS)) {
+      if (tapada && ahora > ocupadoHasta + RAPIDO_MS) { destruir(r); aire = null; }
+    } else if (tapada && (!reserva || !reserva.lista) && r.fluidoDesde && ahora - r.fluidoDesde >= VUELVE_MS) {
+      // se cortó, quedó tapada con la foto y volvió sola antes de que llegue otra: destapar
+      r.caida = false;
+      salud[idx(r)].hasta = 0;
+      destapar(RAPIDO_MS);
+      log('volvió:', r.cam.nombre);
+    }
+  }
+
+  // 3. Cambiar
+  if (reserva && reserva.lista && ahora > ocupadoHasta) {
+    const volverAFija = FIJA !== null && idx(reserva) === FIJA && (!aire || idx(aire) !== FIJA);
+    if (!aire || aire.caida || urgente || volverAFija || ahora >= cambioEn) {
+      salirAlAire(reserva, aire && aire.caida ? RAPIDO_MS : FUNDIDO);
+    }
+  }
+
+  // 4. Preparar la próxima
+  if (reserva && !urgente && FIJA !== null && idx(reserva) !== FIJA && disponible(FIJA) && (!aire || idx(aire) !== FIJA)) {
+    descartarReserva(null);      // la elegida con ?cam= volvió: probar esa
+  }
+  if (!reserva && ahora >= reservaEn && ahora > ocupadoHasta) crearReserva();
+
+  // 5. Foto al día de la del aire (para tapar si se corta)
+  if (aire && !aire.caida) pedirFoto(idx(aire));
+}
+
+// Forzar una cámara (teclado)
+function forzar(i) {
+  if (i === null || i === undefined) return;
+  salud[i].hasta = 0;
+  if (aire && idx(aire) === i && !aire.caida) return;
+  if (reserva && idx(reserva) !== i) descartarReserva(null);
+  if (!reserva) reserva = crearReproductor(i);
+  urgente = true;
+}
 addEventListener('keydown', e => {
-  if (e.key >= '1' && e.key <= '9') {
-    const p = ORDEN.indexOf(parseInt(e.key, 10) - 1);
-    if (p >= 0) { caidas.delete(ORDEN[p]); irA(p); }
-  } else if (e.key === 'ArrowRight') irA(siguientePos(pos, 1));
-  else if (e.key === 'ArrowLeft') irA(siguientePos(pos, -1));
-  else if (e.key.toLowerCase() === 'p') { pausada = !pausada; programarRotacion(); }
+  if (e.key >= '1' && e.key <= '9') { const i = parseInt(e.key, 10) - 1; if (i < CAMARAS.length) forzar(i); }
+  else if (e.key === 'ArrowRight') forzar(siguiente(pos, aire ? idx(aire) : null, 1));
+  else if (e.key === 'ArrowLeft') forzar(siguiente(pos, aire ? idx(aire) : null, -1));
+  else if (e.key.toLowerCase() === 'p') {
+    pausada = !pausada;
+    if (aire) {
+      cambioEn = rota() ? Date.now() + ROTAR_SEG * 1000 : Infinity;
+      if (MOTOR_VIEJO) cambioEn = Math.min(cambioEn, aire.creado + VIDA_MS);
+    }
+  }
 });
 
-// Arranque
-window.onYouTubeIframeAPIReady = () => irA(pos);
+// IDs al día (camaras.json, lo actualiza GitHub). Si no se puede leer, siguen los que hay
+function actualizarIds() {
+  const ctl = new AbortController();
+  setTimeout(() => ctl.abort(), 4000);
+  return fetch(IDS_URL + '?t=' + Math.floor(Date.now() / 60000), { cache: 'no-store', signal: ctl.signal })
+    .then(r => (r.ok ? r.json() : null))
+    .then(j => {
+      const ids = j && j.ids;
+      if (!ids) return;
+      CAMARAS.forEach((cam, i) => {
+        const id = ids[cam.clave];
+        if (typeof id !== 'string' || !/^[\w-]{11}$/.test(id) || id === cam.id) return;
+        log('ID nuevo para', cam.nombre, cam.id, '→', id);
+        cam.id = id;
+        salud[i].hasta = 0; salud[i].cortes = 0;
+        fotos.delete(i);
+        if (reserva && idx(reserva) === i) descartarReserva(null);
+      });
+    })
+    .catch(() => {});
+}
+setInterval(actualizarIds, 2 * 60000);
+
+// Arranque (sin carteles: si no hay conexión con YouTube, se reintenta solo)
+window.onYouTubeIframeAPIReady = () => {
+  log('motor Chrome', MOTOR, MOTOR_VIEJO ? '(viejo: reproductores de ' + VIDA_MS / 1000 + ' s)' : '');
+  actualizarIds().finally(() => { setInterval(paso, PASO_MS); paso(); });
+};
 const api = document.createElement('script');
 api.src = 'https://www.youtube.com/iframe_api';
-api.onerror = () => {
-  mostrarAviso('Sin conexión con YouTube.<small>Se reintenta en 30 segundos.</small>');
-  setTimeout(() => location.reload(), 30000);
-};
+api.onerror = () => { log('sin conexión con YouTube, se reintenta en 30 s'); setTimeout(() => location.reload(), 30000); };
 document.head.appendChild(api);
 </script>
 </body>
