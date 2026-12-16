@@ -40,31 +40,48 @@ def normal(texto):
     return re.sub(r'\s+', ' ', t)
 
 
-def ids_del_canal():
-    """IDs del canal en orden (los más nuevos primero): transmisiones y portada."""
-    vistos = []
+def _recorrer(o, salida):
+    """Junta (id, título, en_vivo) de los videos de la página del canal (formato nuevo y viejo de YouTube)."""
+    if isinstance(o, dict):
+        if 'lockupViewModel' in o:
+            v = o['lockupViewModel']
+            vid = v.get('contentId')
+            titulo = v.get('metadata', {}).get('lockupMetadataViewModel', {}).get('title', {}).get('content', '')
+            if vid:
+                salida.append((vid, titulo, 'BADGE_STYLE_LIVE' in json.dumps(v)))
+        elif 'videoRenderer' in o:
+            v = o['videoRenderer']
+            titulo = ''.join(r.get('text', '') for r in v.get('title', {}).get('runs', []))
+            s = json.dumps(v)
+            if v.get('videoId'):
+                salida.append((v['videoId'], titulo, '"style": "LIVE"' in s or 'LIVE_NOW' in s))
+        for x in o.values():
+            _recorrer(x, salida)
+    elif isinstance(o, list):
+        for x in o:
+            _recorrer(x, salida)
+
+
+def videos_del_canal():
+    """[(id, título, en_vivo)] de la pestaña En vivo y la portada del canal, los más nuevos primero."""
+    videos, vistos = [], set()
     for pagina in ('streams', 'featured'):
         try:
             html = bajar(f'https://www.youtube.com/channel/{CANAL}/{pagina}')
         except Exception as e:  # noqa: BLE001
             print(f'no se pudo leer /{pagina}: {e}')
             continue
-        for vid in re.findall(r'"videoId":"([\w-]{11})"', html):
-            if vid not in vistos:
-                vistos.append(vid)
-    return vistos
-
-
-def datos_video(vid):
-    html = bajar(f'https://www.youtube.com/watch?v={vid}')
-    vivo = re.search(r'"isLiveNow":(true|false)', html)
-    embebible = re.search(r'"playableInEmbed":(true|false)', html)
-    titulo = re.search(r'"videoDetails":\{.*?"title":"((?:[^"\\]|\\.)*)"', html)
-    return {
-        'vivo': bool(vivo and vivo.group(1) == 'true'),
-        'embebible': not embebible or embebible.group(1) == 'true',
-        'titulo': json.loads(f'"{titulo.group(1)}"') if titulo else '',
-    }
+        m = re.search(r'var ytInitialData = (\{.*?\});</script>', html, re.S)
+        if not m:
+            print(f'/{pagina}: YouTube no devolvió la lista ({len(html)} bytes)')
+            continue
+        lista = []
+        _recorrer(json.loads(m.group(1)), lista)
+        for v in lista:
+            if v[0] not in vistos:
+                vistos.add(v[0])
+                videos.append(v)
+    return videos
 
 
 def main():
@@ -77,21 +94,14 @@ def main():
     ids = dict(anterior.get('ids', {}))
 
     encontradas = {}
-    for vid in ids_del_canal()[:40]:
-        if len(encontradas) == len(CAMARAS):
-            break
-        try:
-            d = datos_video(vid)
-        except Exception as e:  # noqa: BLE001
-            print(f'{vid}: no se pudo leer ({e})')
+    for vid, titulo_original, vivo in videos_del_canal():
+        if not vivo:
             continue
-        if not (d['vivo'] and d['embebible']):
-            continue
-        titulo = normal(d['titulo'])
+        titulo = normal(titulo_original)
         for clave, palabras in CAMARAS.items():
             if clave not in encontradas and any(p in titulo for p in palabras):
                 encontradas[clave] = vid
-                print(f'{clave}: {vid}  ({d["titulo"]})')
+                print(f'{clave}: {vid}  ({titulo_original})')
                 break
 
     for clave in CAMARAS:
