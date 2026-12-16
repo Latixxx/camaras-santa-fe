@@ -71,12 +71,17 @@ def videos_del_canal():
         except Exception as e:  # noqa: BLE001
             print(f'no se pudo leer /{pagina}: {e}')
             continue
-        m = re.search(r'var ytInitialData = (\{.*?\});</script>', html, re.S)
-        if not m:
+        m = re.search(r'ytInitialData"?\]?\s*=\s*', html)
+        try:
+            datos, _ = json.JSONDecoder().raw_decode(html, m.end()) if m else (None, 0)
+        except ValueError:
+            datos = None
+        if not datos:
             print(f'/{pagina}: YouTube no devolvió la lista ({len(html)} bytes)')
             continue
         lista = []
-        _recorrer(json.loads(m.group(1)), lista)
+        _recorrer(datos, lista)
+        print(f'/{pagina}: {len(lista)} videos, {sum(v[2] for v in lista)} en vivo')
         for v in lista:
             if v[0] not in vistos:
                 vistos.add(v[0])
