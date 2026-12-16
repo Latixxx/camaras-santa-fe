@@ -1,0 +1,29 @@
+# Cada 10 minutos busca en el canal de I-Net los IDs actuales de cada cámara (cambian cuando reinician
+# la transmisión) y actualiza camaras.json. La página lo lee sola. Ver buscar-camaras.py.
+name: Buscar cámaras
+on:
+  schedule:
+    - cron: '*/10 * * * *'
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: buscar-camaras
+  cancel-in-progress: false
+jobs:
+  buscar:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Buscar transmisiones en vivo
+        run: python3 buscar-camaras.py camaras.json
+      - name: Guardar si cambió
+        run: |
+          if ! git diff --quiet -- camaras.json; then
+            git config user.name 'github-actions[bot]'
+            git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+            git add camaras.json
+            git commit -m 'Actualiza IDs de las cámaras'
+            git push
+          fi
