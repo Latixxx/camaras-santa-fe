@@ -18,6 +18,13 @@
     ?fundido=1500   duración del fundido entre cámaras, en milisegundos (por defecto: 1200)
     ?marca=0        sin la marca de agua de I-Net
     ?marca_x=13&marca_y=12   posición de la marca: % del ancho desde la derecha y % del alto desde arriba
+    ?obs=0          no conectarse a OBS (por defecto, en OBS se conecta a ws://127.0.0.1:4456 para el panel LT9)
+    ?obs=192.168.1.147:4456&pw=CLAVE   otro OBS, o con contraseña
+
+  Panel LT9 (Master Admin, pestaña Cámaras), por el WebSocket de OBS: la página avisa qué cámara está al
+  aire (el overlay de la escena muestra su ubicación) y toma del panel cuáles rotan, cada cuánto o cuál
+  queda fija; el panel puede poner una al aire. Lo que venga en la URL manda sobre el panel. Sin OBS
+  (vMix) no pasa nada: anda igual que siempre.
 
   Teclado (vMix/OBS: interactuar con la fuente):  1-9 cámara · ← → anterior / siguiente · P pausa la rotación
 -->
@@ -65,8 +72,8 @@ const IDS_URL = 'https://raw.githubusercontent.com/Latixxx/camaras-santa-fe/main
 const q = new URLSearchParams(location.search);
 const num = (k, def) => { const v = parseFloat(q.get(k)); return Number.isFinite(v) ? v : def; };
 
-const FIJA      = q.has('cam') ? Math.max(1, Math.min(CAMARAS.length, Math.round(num('cam', 1)))) - 1 : null;
-const ROTAR_SEG = FIJA !== null && !q.has('rotar') ? 0 : Math.max(0, num('rotar', 60));
+let   FIJA      = q.has('cam') ? Math.max(1, Math.min(CAMARAS.length, Math.round(num('cam', 1)))) - 1 : null;   // el panel LT9 también la cambia
+let   ROTAR_SEG = FIJA !== null && !q.has('rotar') ? 0 : Math.max(0, num('rotar', 60));
 const AUDIO     = q.get('audio') === '1';
 const RECORTE   = q.get('recorte') !== '0';
 const FUNDIDO   = Math.max(0, num('fundido', 1200));
@@ -278,6 +285,7 @@ function salirAlAire(r, ms) {
     if (aire === r && !r.caida) destapar(0);
   }, ms + 150);
   log('al aire:', r.cam.nombre);
+  avisar();                      // panel LT9 y overlay de la escena (si hay OBS)
   // Próximo cambio y próxima reserva
   const ahora = Date.now();
   cambioEn = rota() ? ahora + ROTAR_SEG * 1000 : Infinity;
@@ -381,6 +389,111 @@ addEventListener('keydown', e => {
     }
   }
 });
+
+/* ---------- Panel LT9 por OBS (opcional) ----------
+   En OBS, la página se conecta al WebSocket de OBS (Herramientas > Ajustes del servidor WebSocket, puerto 4456)
+   y habla con el panel Master Admin de LT9 y con camaras-overlay.html:
+     manda  { camaraAire: { clave, n, nombre, lista } }   en cada cambio de cámara y cada 20 s
+     toma   { rev, camaras: { modo, rotarSeg, fija, activas } }   cuáles rotan (lo de la URL manda sobre esto)
+            { camaraIr: { clave } }                       poner esa cámara al aire ya
+   Si no hay OBS (vMix) reintenta cada vez más espaciado, hasta 1 vez por minuto, sin ningún cartel. */
+const PANEL_KEY = 'lt9-camaras-panel';
+const URL_CAM = q.has('cam'), URL_ROTAR = q.has('rotar'), URL_LISTA = LISTA.length > 0;
+let panelVisto = '';
+function aplicarPanel(c) {
+  if (!c || typeof c !== 'object') return;
+  const clave = JSON.stringify([c.modo, c.rotarSeg, c.fija, c.activas]);
+  if (clave === panelVisto) return;              // el panel manda todo seguido; solo cuenta lo que cambió
+  panelVisto = clave;
+  const porClave = k => CAMARAS.findIndex(x => x.clave === k);
+  if (!URL_CAM) { const f = c.modo === 'fija' ? porClave(c.fija) : -1; FIJA = f >= 0 ? f : null; }
+  if (!URL_ROTAR && !URL_CAM) ROTAR_SEG = FIJA !== null ? 0 : Math.max(10, Number(c.rotarSeg) || 60);
+  if (!URL_LISTA) {
+    const act = (Array.isArray(c.activas) ? c.activas : []).map(porClave).filter(i => i >= 0);
+    const nuevo = act.length ? act : CAMARAS.map((_, i) => i);
+    if (FIJA !== null && !nuevo.includes(FIJA)) nuevo.unshift(FIJA);
+    ORDEN.splice(0, ORDEN.length, ...nuevo);
+  }
+  const actual = aire && !aire.caida ? idx(aire) : null;
+  pos = actual !== null && ORDEN.includes(actual) ? ORDEN.indexOf(actual) : 0;
+  if (reserva && !ORDEN.includes(idx(reserva))) descartarReserva(null);
+  if (aire) {
+    cambioEn = rota() ? Date.now() + ROTAR_SEG * 1000 : Infinity;
+    if (actual !== null && !ORDEN.includes(actual)) cambioEn = Date.now();   // la sacaron de la rotación: cambia apenas haya otra
+    if (MOTOR_VIEJO) cambioEn = Math.min(cambioEn, aire.creado + VIDA_MS);
+  }
+  log('panel LT9:', FIJA !== null ? 'fija en ' + CAMARAS[FIJA].nombre : 'rota cada ' + ROTAR_SEG + ' s entre ' + ORDEN.map(i => i + 1).join(', '));
+}
+try { aplicarPanel(JSON.parse(localStorage.getItem(PANEL_KEY) || 'null')); } catch (_) {}
+
+const OBS_URL = (() => {
+  const v = (q.get('obs') || '').trim();
+  if (v === '0') return '';
+  if (!v) return 'ws://127.0.0.1:4456';
+  return /^wss?:\/\//i.test(v) ? v : 'ws://' + v + (/:\d+$/.test(v) ? '' : ':4456');
+})();
+const YO = Math.random().toString(36).slice(2, 8);
+let obsWs = null, obsOk = false, obsEspera = 2000, obsRev = 0, obsPidio = 0;
+function obsConectar() {
+  if (!OBS_URL) return;
+  try { obsWs = new WebSocket(OBS_URL); } catch (_) { obsReintentar(); return; }
+  obsWs.onmessage = e => {
+    let m; try { m = JSON.parse(e.data); } catch (_) { return; }
+    if (m.op === 0) obsIdentificar(m.d).catch(() => {});
+    else if (m.op === 2) { obsOk = true; obsEspera = 2000; log('conectada a OBS'); obsPedir(); avisar(); }
+    else if (m.op === 5 && m.d && m.d.eventType === 'CustomEvent') recibir(m.d.eventData || {});
+  };
+  obsWs.onclose = () => { if (obsOk) log('sin OBS'); obsOk = false; obsReintentar(); };
+  obsWs.onerror = () => { try { obsWs.close(); } catch (_) {} };
+}
+function obsReintentar() { setTimeout(obsConectar, obsEspera); obsEspera = Math.min(obsEspera * 2, 60000); }
+async function obsIdentificar(d) {
+  const msg = { rpcVersion: 1, eventSubscriptions: 1 };       // solo los eventos generales (CustomEvent)
+  const a = d && d.authentication;
+  if (a && a.challenge) {
+    const pw = q.get('pw');
+    if (!pw || !crypto.subtle) { log('OBS pide contraseña: agregar ?pw=... a la URL'); return; }
+    const h = async s => btoa(String.fromCharCode(...new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(s)))));
+    msg.authentication = await h(await h(pw + a.salt) + a.challenge);
+  }
+  obsWs.send(JSON.stringify({ op: 1, d: msg }));
+}
+function obsMandar(data) {
+  if (!obsOk || !obsWs || obsWs.readyState !== 1) return;
+  obsWs.send(JSON.stringify({ op: 6, d: { requestType: 'BroadcastCustomEvent', requestId: 'cam' + Date.now(),
+    requestData: { eventData: Object.assign({ from: YO }, data) } } }));
+}
+function obsPedir() {                            // lo del panel, como mucho una vez cada 30 s
+  if (Date.now() - obsPidio < 30000) return;
+  obsPidio = Date.now();
+  obsMandar({ need: 'state' });
+}
+function recibir(d) {
+  if (d.from === YO) return;
+  if (d.need === 'camara') { avisar(); return; }
+  if (d.hb) { if (d.rev > obsRev) obsPedir(); return; }
+  if (d.camaraIr && d.camaraIr.clave) {
+    const i = CAMARAS.findIndex(c => c.clave === d.camaraIr.clave);
+    if (i >= 0) { log('pedido del panel:', CAMARAS[i].nombre); forzar(i); }
+    return;
+  }
+  if (d.rev) {
+    if (d.rev < obsRev) return;                  // un panel viejo que contesta tarde
+    obsRev = d.rev;
+    if (d.camaras) {
+      try { localStorage.setItem(PANEL_KEY, JSON.stringify(d.camaras)); } catch (_) {}
+      aplicarPanel(d.camaras);
+    }
+  }
+}
+function avisar() {
+  if (!aire) return;
+  const i = idx(aire);
+  obsMandar({ camaraAire: { clave: CAMARAS[i].clave, n: i + 1, nombre: CAMARAS[i].nombre,
+    lista: CAMARAS.map((c, k) => ({ clave: c.clave, nombre: c.nombre, ok: disponible(k) })) } });
+}
+setInterval(avisar, 20000);
+obsConectar();
 
 // IDs al día (camaras.json, lo actualiza GitHub). Si no se puede leer, siguen los que hay
 function actualizarIds() {
