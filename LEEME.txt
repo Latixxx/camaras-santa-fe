@@ -1,0 +1,117 @@
+CAMARAS EN VIVO DE SANTA FE CAPITAL - para vMix / OBS   (actualizado 16/12/2026)
+=====================================================================
+
+Imagen limpia de camaras de la ciudad: sin nada de YouTube (ni titulo, ni
+logo, ni ruedita de carga, ni pantallas de error), sin carteles y sin la hora
+que graba cada camara (se recorta el borde de arriba). Rota sola entre las
+camaras con un fundido. Lleva la marca de agua "I-Net Servicios de Red".
+
+URL (la unica que hay que usar):
+     https://latixxx.github.io/camaras-santa-fe/camaras.html
+     1920 x 1080
+
+  vMix: Add Input > Web Browser, esa URL, 1920 x 1080. Si la entrada vieja
+        dice http://localhost:8765/..., cambiarla por esta.
+  OBS:  Fuentes > + > Navegador, esa URL, 1920 x 1080, CSS personalizado vacio.
+
+
+CAMARAS (las tres son de I-Net Servicios de Red, canal youtube.com/@i-net)
+  1  Av. Aristobulo del Valle 6726 (A.C.A.V.)  - avenida, transito
+  2  Vecinal Belgrano, Boneo 3050              - la mas estable
+  3  Barrio Los Troncos, Gorriti 6700          - enlace de 60 GHz: SE CORTA
+                                                 CUANDO LLUEVE. Esa torre la
+                                                 van a desmantelar algun dia.
+  Contacto que figura en las transmisiones: 342 501-9687
+
+
+PERMISO DE USO
+--------------
+Dado por I-Net Servicios de Red (audio de WhatsApp, diciembre 2026): se pueden
+usar sin problema. Sugirieron, a criterio nuestro, una mencion en la imagen:
+por eso va la marca de agua con su nombre.
+Contaron que piensan sumar camaras en Cafferata y Beruti (zona norte) y en el
+Iturraspe nuevo. Cuando aparezcan, se agregan (ver "Agregar una camara").
+
+
+COMO FUNCIONA (no hay que hacer nada)
+-------------------------------------
+- Cada camara se prueba ESCONDIDA antes de salir al aire: tiene que andar
+  fluida 5 segundos. Si no arranca o se traba, nunca se ve.
+- Si a la del aire se le corta la senal, en menos de 2 segundos pasa a otra
+  camara. Si no hay otra lista en ese momento, se ve una foto reciente de la
+  misma camara (no negro, no la ruedita) hasta que entra otra en vivo.
+- La camara que se corta SE VA de la rotacion: 1 minuto; si se vuelve a
+  cortar, 2, 4, 8, 16 y hasta 20 minutos. Mientras tanto se la sigue probando
+  escondida. Con 30 minutos sin cortes se le perdona todo.
+- Si se caen todas, queda la foto de la ultima y vuelve sola.
+- I-Net reinicia las transmisiones de vez en cuando y cada reinicio tiene una
+  direccion de YouTube nueva. GitHub revisa el canal cada 10 minutos
+  (buscar-camaras.py) y anota las direcciones nuevas en camaras.json; la
+  pagina las toma sola. No hay que tocar nada.
+- En vMix las camaras cambian cada ~30 segundos aunque se pida ?rotar=60. Es a
+  proposito: el navegador interno de vMix 29 es viejo (Chromium 115) y ahi
+  YouTube corta cada reproductor a los 48 segundos. La pagina lo reemplaza
+  antes. En OBS (Chromium 127) pasa lo mismo.
+
+
+OPCIONES (se agregan al final de la URL)
+----------------------------------------
+  camaras.html?cam=2             fija en la camara 2 (si se corta pasa a otra
+                                 y vuelve sola a la 2 cuando se recupera)
+  camaras.html?rotar=30          cambia cada 30 segundos
+  camaras.html?camaras=1,2       rota solo entre la 1 y la 2 (ej.: dia de lluvia)
+  camaras.html?audio=1           con el sonido de la camara
+  camaras.html?recorte=0         sin recorte (se ve la hora de la camara arriba)
+  camaras.html?fundido=2000      fundido de 2 segundos entre camaras
+  camaras.html?marca=0           sin la marca de agua
+  camaras.html?marca_x=13&marca_y=12
+                                 mueve la marca de agua: marca_x = % del ancho
+                                 desde el borde derecho, marca_y = % del alto
+                                 desde arriba (por defecto 13 y 12). Mas grande
+                                 = mas a la izquierda / mas abajo.
+  Se combinan con &:  camaras.html?camaras=1,2&rotar=45
+
+Teclado (interactuar con la fuente):
+  1, 2, 3 = camara    flechas = anterior/siguiente    P = pausa la rotacion
+
+
+PANEL LT9 Y OVERLAY (solo en OBS)
+---------------------------------
+En OBS la pagina se conecta sola al WebSocket de OBS (ws://127.0.0.1:4456,
+el mismo que usa el panel Master Admin) y:
+  - avisa que camara esta al aire, cada vez que cambia y cada 20 segundos.
+    El overlay de la escena (camaras-overlay.html, en la carpeta
+    LT9-OVERLAY - 24-7) muestra con eso la ubicacion de la camara.
+  - toma del panel (pestana Camaras) cuales rotan, cada cuanto, o cual queda
+    fija. Lo ultimo que mando el panel queda guardado y vale al reiniciar.
+  - el boton "Al aire" del panel pone esa camara enseguida.
+Lo que se ponga en la URL (?cam, ?rotar, ?camaras) manda sobre el panel.
+  camaras.html?obs=0                  no conectarse a OBS
+  camaras.html?obs=192.168.1.147&pw=CLAVE   otro OBS, o con contrasena
+En vMix no hay OBS: la pagina anda igual que siempre, sin carteles.
+
+Escena "Camaras" en OBS, de abajo hacia arriba:
+  1. Navegador: https://latixxx.github.io/camaras-santa-fe/camaras.html
+     (1920 x 1080)
+  2. Navegador: archivo local camaras-overlay.html de LT9-OVERLAY - 24-7
+     (1920 x 1080, fondo transparente)
+
+
+AGREGAR UNA CAMARA
+------------------
+1. buscar-camaras.py: en CAMARAS, una linea con una clave y palabras del
+   titulo de la transmision. Ej.:  'cafferata': ['cafferata', 'beruti'],
+2. camaras.html: en CAMARAS, una linea con la misma clave, el ID actual (lo
+   que va despues de watch?v=), el nombre y recorte: 1.08.
+3. Subir los dos archivos a github.com/Latixxx/camaras-santa-fe
+
+
+ARCHIVOS
+--------
+camaras.html          la pagina (es la que se ve en la URL)
+camaras.json          direcciones actuales de cada camara (lo escribe GitHub)
+buscar-camaras.py     el que busca las direcciones en el canal de I-Net
+.github/workflows/    la tarea de GitHub que lo corre cada 10 minutos
+
+Los cambios que se hagan en esta carpeta NO pasan solos a internet: hay que
+subirlos a github.com/Latixxx/camaras-santa-fe
