@@ -111,6 +111,7 @@ const CASTIGO_MS   = 60000;      // una cámara cortada se saltea 1 min; si se v
 const CASTIGO_MAX  = 20 * 60000;
 const OLVIDO_MS    = 30 * 60000; // 30 min sin cortes: se olvidan los cortes anteriores
 const FOTO_MS      = 3 * 60000;  // cada cuánto se actualiza la foto de la cámara del aire
+const ATRASO_MAX_S = 180;        // imagen de hace más de 3 min = está pasando lo grabado (Aristóbulo guarda horas: se veía de día)
 
 const log = (...a) => console.log('[camaras]', new Date().toTimeString().slice(0, 8), ...a);
 const idx = r => CAMARAS.indexOf(r.cam);
@@ -229,6 +230,28 @@ function medir(r, ahora) {
     r.t = t; r.avance = ahora;
   } else if (ahora - r.avance > QUIETA_MS) r.fluidoDesde = 0;
   if (r.cargandoDesde && ahora - r.cargandoDesde > CARGANDO_MS) r.fluidoDesde = 0;
+  // ¿Qué hora es en la imagen? YouTube da cuándo se filmó el cuadro que pasa
+  let ref = 0;
+  try { ref = r.player.getMediaReferenceTime ? r.player.getMediaReferenceTime() : 0; } catch (_) {}
+  r.atraso = typeof ref === 'number' && ref > 1e9 ? ahora / 1000 - ref : null;
+  if (r.atraso !== null && Math.abs(r.atraso) < 90) relojOk = true;   // la hora de esta PC coincide con la de las cámaras
+}
+
+// Una cámara que guarda horas a veces arranca en lo grabado: escondida, se la lleva al momento en vivo.
+// Si dos saltos no la acercan, no es la cámara: es la hora de la PC. Ahí se deja de mirar el atraso.
+let relojOk = false, relojMalo = false;
+const atrasada = r => !relojMalo && r.atraso !== null && r.atraso > ATRASO_MAX_S;
+function alcanzarVivo(r, ahora) {
+  if (!atrasada(r) || ahora - (r.saltoEn || 0) < 6000) return;
+  if ((r.saltos || 0) >= 2 && r.atrasoAntes - r.atraso < 60) {
+    if (!relojOk) { relojMalo = true; log('la hora de la PC no coincide con la de las cámaras: no se mira el atraso'); }
+    else r.error = r.error || 'pasa lo grabado';
+    return;
+  }
+  r.saltos = (r.saltos || 0) + 1; r.saltoEn = ahora; r.atrasoAntes = r.atraso;
+  log('va atrasada', Math.round(r.atraso / 60), 'min, salta al vivo:', r.cam.nombre);
+  try { r.player.seekTo(r.player.getCurrentTime() + r.atraso - 5, true); } catch (_) {}
+  r.fluidoDesde = 0;               // tiene que volver a probarse fluida
 }
 
 const rota = () => ROTAR_SEG > 0 && !pausada && ORDEN.length > 1;
@@ -324,10 +347,11 @@ function paso() {
   // 1. La reserva (escondida): tiene que arrancar y andar fluida; si no, se descarta sin que se vea
   if (reserva) {
     const r = reserva;
+    alcanzarVivo(r, ahora);
     if (r.error) descartarReserva(r.error);
     else if (!r.lista) {
-      if (r.fluidoDesde && ahora - r.fluidoDesde >= PRUEBA_MS) { r.lista = true; log('lista:', r.cam.nombre); }
-      else if (ahora - r.creado > ARRANQUE_MS) descartarReserva('no arranca');
+      if (r.fluidoDesde && ahora - r.fluidoDesde >= PRUEBA_MS && !atrasada(r)) { r.lista = true; log('lista:', r.cam.nombre); }
+      else if (ahora - r.creado > ARRANQUE_MS + (r.saltos ? 12000 : 0)) descartarReserva(atrasada(r) ? 'pasa lo grabado' : 'no arranca');
     } else if (ahora - r.avance > QUIETA_MS * 2) descartarReserva('se cortó esperando');
     else if (MOTOR_VIEJO && ahora - r.creado > LIMITE_MS - 5000) descartarReserva(null);   // se le pasó la vida esperando
   }
@@ -337,6 +361,7 @@ function paso() {
     const r = aire;
     if (r.error) emergencia(MOTOR_VIEJO && ahora - r.creado > VIDA_MS - 3000 ? 'vida' : r.error);
     else if (ahora - r.avance > QUIETA_MS) emergencia('imagen quieta');
+    else if (relojOk && atrasada(r)) emergencia('pasa lo grabado');
     else if (r.cargandoDesde && ahora - r.cargandoDesde > CARGANDO_MS) emergencia('cargando');
     else if (MOTOR_VIEJO && ahora - r.creado > LIMITE_MS) emergencia('vida');
   } else if (aire && aire.caida) {
