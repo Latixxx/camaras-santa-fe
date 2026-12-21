@@ -17,6 +17,7 @@
     ?recorte=0      no recorta el borde de arriba (ahí está la hora que graba la cámara)
     ?fundido=1500   duración del fundido entre cámaras, en milisegundos (por defecto: 1200)
     ?marca=0        sin la marca de agua de I-Net
+    ?motor=viejo    (para probar) se comporta como en vMix: reproductores de 38 s
     ?marca_x=13&marca_y=12   posición de la marca: % del ancho desde la derecha y % del alto desde arriba
     ?obs=0          no conectarse a OBS (por defecto, en OBS se conecta a ws://127.0.0.1:4456 para el panel LT9)
     ?obs=192.168.1.147:4456&pw=CLAVE   otro OBS, o con contraseña
@@ -49,8 +50,8 @@
   #marca {
     position: absolute; z-index: 2147483647; pointer-events: none; white-space: nowrap;
     right: var(--marca-x, 13vw); top: var(--marca-y, 12vh);
-    font: 800 1.5vw/1 "Marca Nunito", "Segoe UI", system-ui, sans-serif; letter-spacing: .01em;
-    color: #fff; opacity: .5; text-shadow: 0 .06vw .12vw rgba(0, 0, 0, .9), 0 0 .6vw rgba(0, 0, 0, .55);
+    font: 800 1.2vw/1 "Marca Nunito", "Segoe UI", system-ui, sans-serif; letter-spacing: .01em;
+    color: #fff; opacity: .65; text-shadow: 0 .06vw .12vw rgba(0, 0, 0, .9), 0 0 .6vw rgba(0, 0, 0, .55);
   }
 </style>
 </head>
@@ -94,7 +95,7 @@ if (q.has('marca_y')) marca.style.setProperty('--marca-y', num('marca_y', 12) + 
 // ("error 5", negro). En motores viejos cada reproductor se reemplaza antes (por otra cámara, o por la misma si está
 // fija). En navegadores actuales no pasa, y ahí la próxima cámara se tiene siempre lista, escondida, por si se corta la del aire.
 const MOTOR       = parseInt((navigator.userAgent.match(/Chrome\/(\d+)/) || [])[1], 10) || 999;
-const MOTOR_VIEJO = MOTOR < 130;
+const MOTOR_VIEJO = MOTOR < 130 || q.get('motor') === 'viejo';
 const VIDA_MS     = 38000;       // motor viejo: edad a la que se cambia el reproductor del aire
 const LIMITE_MS   = 43000;       // motor viejo: si no llegó el reemplazo, se tapa con la foto antes del corte de los 48 s
 const PRECARGA_MS = 13000;       // motor viejo: la próxima arranca escondida este rato antes del cambio
@@ -254,6 +255,28 @@ function alcanzarVivo(r, ahora) {
   r.fluidoDesde = 0;               // tiene que volver a probarse fluida
 }
 
+// Motor viejo, misma cámara: la nueva arranca hasta ~3 s corrida de la del aire, y si entra así se ve un salto
+// (con fundido parecía que rebobinaba). Escondida, se la acelera o se la frena hasta que muestra el mismo
+// instante que la del aire, y entra con corte seco: el cambio no se ve. (Saltar con seekTo no sirve: YouTube lo ignora.)
+const PAR_S = 0.2;               // diferencia aceptada entre las dos, en segundos
+function alinear(r) {
+  if (r.alineada || !r.fluidoDesde || !aire || aire.caida || aire.cam !== r.cam) return;   // apenas anda, sin esperar la prueba
+  const dif = r.atraso !== null && aire.atraso !== null ? r.atraso - aire.atraso : 0;   // > 0: la nueva va atrasada
+  const vel = r.vel || 1;
+  if (Math.abs(dif) <= PAR_S || (vel > 1 && dif < 0) || (vel < 1 && dif > 0)) {   // llegó (o se pasó apenas)
+    if (vel !== 1) { try { r.player.setPlaybackRate(1); } catch (_) {} r.vel = 1; }
+    r.alineada = true;
+    if (vel !== 1) log('a la par de la del aire:', r.cam.nombre);
+    return;
+  }
+  if (vel === 1) {
+    r.vel = dif > 0 ? 1.5 : dif < -1.5 ? 0.25 : 0.5;   // frenar no corta nunca; acelerar mucho podría vaciar el buffer
+    try { r.player.setPlaybackRate(r.vel); } catch (_) {}
+    log('corrida', (dif > 0 ? '+' : '') + dif.toFixed(1), 's de la del aire: se', dif > 0 ? 'acelera' : 'frena');
+  }
+}
+const renovando = r => aire && !aire.caida && aire.cam === r.cam;
+
 const rota = () => ROTAR_SEG > 0 && !pausada && ORDEN.length > 1;
 
 // Próxima disponible en el orden, salteando "excluir"
@@ -296,9 +319,11 @@ function descartarReserva(motivo) {
 
 function salirAlAire(r, ms) {
   const viejo = aire;
+  if (viejo && viejo.cam === r.cam && !tapada) ms = 0;   // la misma cámara renovada: corte seco (ya va a la par)
   aire = r; reserva = null; urgente = false;
   const i = idx(r);
   if (ORDEN.includes(i)) pos = ORDEN.indexOf(i);
+  try { if (r.vel && r.vel !== 1) r.player.setPlaybackRate(1); } catch (_) {}
   try { if (AUDIO) { r.player.unMute(); r.player.setVolume(100); } else r.player.mute(); } catch (_) {}
   if (viejo) try { viejo.player.mute(); } catch (_) {}
   // La nueva entra arriba de todo con fundido; la vieja (o la foto) queda entera abajo: nunca pasa por negro
@@ -348,6 +373,7 @@ function paso() {
   if (reserva) {
     const r = reserva;
     alcanzarVivo(r, ahora);
+    alinear(r);
     if (r.error) descartarReserva(r.error);
     else if (!r.lista) {
       if (r.fluidoDesde && ahora - r.fluidoDesde >= PRUEBA_MS && !atrasada(r)) { r.lista = true; log('lista:', r.cam.nombre); }
@@ -381,7 +407,8 @@ function paso() {
   // 3. Cambiar
   if (reserva && reserva.lista && ahora > ocupadoHasta) {
     const volverAFija = FIJA !== null && idx(reserva) === FIJA && (!aire || idx(aire) !== FIJA);
-    if (!aire || aire.caida || urgente || volverAFija || ahora >= cambioEn) {
+    const aLaPar = !renovando(reserva) || reserva.alineada || ahora - aire.creado > LIMITE_MS - 1500;   // si no llega, igual sale
+    if (!aire || aire.caida || urgente || volverAFija || (ahora >= cambioEn && aLaPar)) {
       salirAlAire(reserva, aire && aire.caida ? RAPIDO_MS : FUNDIDO);
     }
   }
