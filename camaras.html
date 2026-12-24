@@ -234,9 +234,17 @@ function medir(r, ahora) {
   // ¿Qué hora es en la imagen? YouTube da cuándo se filmó el cuadro que pasa
   let ref = 0;
   try { ref = r.player.getMediaReferenceTime ? r.player.getMediaReferenceTime() : 0; } catch (_) {}
-  r.atraso = typeof ref === 'number' && ref > 1e9 ? ahora / 1000 - ref : null;
-  if (r.atraso !== null && Math.abs(r.atraso) < 90) relojOk = true;   // la hora de esta PC coincide con la de las cámaras
+  r.ref = typeof ref === 'number' && ref > 1e9 ? ref : null;
+  r.atraso = r.ref !== null ? ahora / 1000 - r.ref : null;
+  if (r.atraso !== null && Math.abs(r.atraso) < 90) { relojOk = true; relojMalo = false; }   // la hora de esta PC coincide con la de las cámaras
 }
+
+// Si I-Net deja de mandar imagen, YouTube sigue dando "en vivo" los últimos segundos: cada reproductor nuevo los pasa
+// bien y se queda en el mismo cuadro. Se anota en qué momento filmado se cortó cada cámara, y no vuelve al aire
+// hasta que muestre algo posterior (el 24/12/2026 se repetían los mismos 6 s de las tres cámaras).
+const SIGUE_S = 8;               // cuánto tiene que pasar del punto del corte
+const congelada = r => r.ref !== null && r.cam.finRef > 0 && r.ref < r.cam.finRef + SIGUE_S;
+function anotarCorte(r) { if (r.ref) r.cam.finRef = Math.max(r.cam.finRef || 0, r.ref); }
 
 // Una cámara que guarda horas a veces arranca en lo grabado: escondida, se la lleva al momento en vivo.
 // Si dos saltos no la acercan, no es la cámara: es la hora de la PC. Ahí se deja de mirar el atraso.
@@ -349,6 +357,7 @@ function salirAlAire(r, ms) {
 function emergencia(motivo) {
   const r = aire, i = idx(r);
   r.caida = true;
+  if (motivo === 'cargando' || motivo === 'imagen quieta') anotarCorte(r);
   try { r.player.mute(); } catch (_) {}
   const ms = r.error ? 0 : RAPIDO_MS;                 // pantalla de error de YouTube: corte seco, sin fundido
   if (reserva && reserva.lista) {                     // hay otra lista: sale ya
@@ -376,9 +385,9 @@ function paso() {
     alinear(r);
     if (r.error) descartarReserva(r.error);
     else if (!r.lista) {
-      if (r.fluidoDesde && ahora - r.fluidoDesde >= PRUEBA_MS && !atrasada(r)) { r.lista = true; log('lista:', r.cam.nombre); }
-      else if (ahora - r.creado > ARRANQUE_MS + (r.saltos ? 12000 : 0)) descartarReserva(atrasada(r) ? 'pasa lo grabado' : 'no arranca');
-    } else if (ahora - r.avance > QUIETA_MS * 2) descartarReserva('se cortó esperando');
+      if (r.fluidoDesde && ahora - r.fluidoDesde >= PRUEBA_MS && !atrasada(r) && !congelada(r)) { r.lista = true; log('lista:', r.cam.nombre); }
+      else if (ahora - r.creado > ARRANQUE_MS + (r.saltos ? 12000 : 0)) descartarReserva(congelada(r) ? 'sin imagen nueva' : atrasada(r) ? 'pasa lo grabado' : 'no arranca');
+    } else if (ahora - r.avance > QUIETA_MS * 2) { anotarCorte(r); descartarReserva('se cortó esperando'); }
     else if (MOTOR_VIEJO && ahora - r.creado > LIMITE_MS - 5000) descartarReserva(null);   // se le pasó la vida esperando
   }
 
@@ -564,6 +573,7 @@ function actualizarIds() {
         if (typeof id !== 'string' || !/^[\w-]{11}$/.test(id) || id === cam.id) return;
         log('ID nuevo para', cam.nombre, cam.id, '→', id);
         cam.id = id;
+        cam.finRef = 0;
         salud[i].hasta = 0; salud[i].cortes = 0;
         fotos.delete(i);
         if (reserva && idx(reserva) === i) descartarReserva(null);
