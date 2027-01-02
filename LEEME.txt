@@ -128,8 +128,12 @@ el mismo que usa el panel Master Admin) y:
     fija. Lo ultimo que mando el panel queda guardado y vale al reiniciar.
   - el boton "Al aire" del panel pone esa camara enseguida.
 Lo que se ponga en la URL (?cam, ?rotar, ?camaras) manda sobre el panel.
-Con ?zona= el panel tambien elige cuales rotan, salvo que tenga tildadas solo
-camaras de Santa Fe: eso se toma como lo de antes y rotan todas las de la zona.
+LISTA AUTOMATICA: los paneles (LT9 y Onda Laser, version del 02/01/2027 o
+posterior) no tienen la lista escrita: se la pasa esta pagina. Una camara que
+se suma o se saca en catalogo.js aparece sola en todos, en unos 20 minutos, sin
+recargar OBS ni tocar los paneles. Con el link de siempre, las del resto del
+pais llegan destildadas: se tildan en el panel y se manda al aire. Los paneles
+viejos siguen andando con las de Santa Fe.
   camaras.html?obs=0                  no conectarse a OBS
   camaras.html?obs=192.168.1.147&pw=CLAVE   otro OBS, o con contrasena
 En vMix no hay OBS: la pagina anda igual que siempre, sin carteles.
@@ -156,6 +160,7 @@ Todo esta en catalogo.js, una linea por camara (sacarla = borrar la linea):
   foto       false si la miniatura del canal es un afiche
 Las nuevas van AL FINAL de la lista, para no correr los numeros.
 Despues, subirlo a github.com/Latixxx/camaras-santa-fe
+Llega solo a todos los streamings y paneles en unos 20 minutos.
 
 
 ARCHIVOS

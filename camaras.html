@@ -108,10 +108,13 @@ const RECORTE   = q.get('recorte') !== '0';
 const FUNDIDO   = Math.max(0, num('fundido', 1200));
 const LISTA     = (q.get('camaras') || '').split(',').map(s => cualCam(s)).filter(i => i >= 0 && i < CAMARAS.length);
 // ?zona=argentina: todas. ?zona=costa,patagonia: esas. Sin zona (o mal escrita): las de la ciudad de Santa Fe, como siempre
-const deZona    = z => CAMARAS.map((_, i) => i).filter(i => z.includes('argentina') || z.includes(CAMARAS[i].zona));
-const ZONA      = deZona(llano(q.get('zona') || '').split(','));
-const UNIVERSO  = LISTA.length ? [...new Set(LISTA)] : ZONA.length ? ZONA : deZona(['santafe']);   // las de este link
-const ORDEN     = [...UNIVERSO];
+const deZona    = z => CAMARAS.map((_, i) => i).filter(i => !CAMARAS[i].fuera && (z.includes('argentina') || z.includes(CAMARAS[i].zona)));
+function delLink() {
+  const lista = [...new Set(LISTA)].filter(i => !CAMARAS[i].fuera), zona = deZona(llano(q.get('zona') || '').split(','));
+  return lista.length ? lista : zona.length ? zona : deZona(['santafe']);
+}
+const UNIVERSO  = delLink();     // las de este link
+const ORDEN     = [...UNIVERSO]; // las que rotan: esas, o las que elija el panel
 if (FIJA !== null && !ORDEN.includes(FIJA)) ORDEN.unshift(FIJA);
 
 const marca = document.getElementById('marca');
@@ -208,8 +211,8 @@ function recortar(el, cam) {
 }
 let z = 1;
 let tapada = false, tapaDe = -1;  // tapaDe: de qué cámara es la foto que tapa
-// Foto de respaldo, para las que no tienen una propia: primero las de este link (las sanas antes), después cualquiera
-const conFoto = () => [...new Set([...ORDEN.filter(disponible), ...ORDEN, ...UNIVERSO, ...CAMARAS.keys()])].filter(k => CAMARAS[k].foto !== false);
+// Foto de respaldo, para las que no tienen una propia: primero las de este link (las sanas antes), después las de Santa Fe
+const conFoto = () => [...new Set([...ORDEN.filter(disponible), ...ORDEN, ...UNIVERSO, ...deZona(['santafe'])])].filter(k => CAMARAS[k].foto !== false && !CAMARAS[k].fuera);
 const comodin = () => conFoto().find(k => fotos.has(k));
 let turnoFoto = 0;
 function asegurarFoto() {        // siempre tiene que haber una guardada: se prueba de a una hasta conseguirla
@@ -508,7 +511,7 @@ function paso() {
 
 // Forzar una cámara (teclado)
 function forzar(i) {
-  if (i === null || i === undefined) return;
+  if (i === null || i === undefined || CAMARAS[i].fuera) return;      // sacada del catálogo: ni a pedido
   salud[i].hasta = 0;
   if (aire && idx(aire) === i && !aire.caida) return;
   if (reserva && idx(reserva) !== i) descartarReserva(null);
@@ -532,29 +535,30 @@ addEventListener('keydown', e => {
    En OBS, la página se conecta al WebSocket de OBS (Herramientas > Ajustes del servidor WebSocket, puerto 4456)
    y habla con el panel Master Admin y con camaras-overlay.html:
      manda  { camaraAire: { clave, n, nombre, lista } }   en cada cambio de cámara y cada 20 s
-     toma   { rev, camaras: { modo, rotarSeg, fija, activas } }   cuáles rotan (lo de la URL manda sobre esto)
+     toma   { rev, camaras: { modo, rotarSeg, fija, activas, version } }   cuáles rotan (lo de la URL manda sobre esto)
+          version 2: el panel conoce todo el catálogo y puede elegir cualquiera; sin eso, solo las de este link
             { camaraIr: { clave } }                       poner esa cámara al aire ya
    Si no hay OBS (vMix) reintenta cada vez más espaciado, hasta 1 vez por minuto, sin ningún cartel. */
 const PANEL_KEY = 'camaras-panel';
 const URL_CAM = q.has('cam'), URL_ROTAR = q.has('rotar'), URL_LISTA = LISTA.length > 0;
-let panelVisto = '';
+let panelVisto = '', panel = null;
 function aplicarPanel(c) {
   if (!c || typeof c !== 'object') return;
-  const clave = JSON.stringify([c.modo, c.rotarSeg, c.fija, c.activas]);
+  const clave = JSON.stringify([c.modo, c.rotarSeg, c.fija, c.activas, c.version]);
   if (clave === panelVisto) return;              // el panel manda todo seguido; solo cuenta lo que cambió
-  panelVisto = clave;
-  const porClave = k => CAMARAS.findIndex(x => x.clave === k);
-  if (!URL_CAM) { const f = c.modo === 'fija' ? porClave(c.fija) : -1; FIJA = f >= 0 ? f : null; }
+  panelVisto = clave; panel = c;
+  const porClave = k => CAMARAS.findIndex(x => x.clave === k && !x.fuera);
+  if (!URL_CAM) { const f = c.modo === 'fija' ? porClave(c.fija) : -1; FIJA = f >= 0 && (!URL_LISTA || UNIVERSO.includes(f)) ? f : null; }
   if (!URL_ROTAR && !URL_CAM) ROTAR_SEG = FIJA !== null ? 0 : Math.max(10, Number(c.rotarSeg) || 60);
   if (!URL_LISTA) {
-    let act = (Array.isArray(c.activas) ? c.activas : []).map(porClave).filter(i => UNIVERSO.includes(i));   // solo las de este link
-    // en un link del país, una elección hecha con las de Santa Fe solas es de antes: no vale
+    let act = (Array.isArray(c.activas) ? c.activas : []).map(porClave).filter(i => i >= 0 && (c.version === 2 || UNIVERSO.includes(i)));
+    // panel sin actualizar: en un link del país, una elección hecha con las de Santa Fe solas es de antes: no vale
     const deAfuera = i => CAMARAS[i].zona !== 'santafe';
-    if (UNIVERSO.some(deAfuera) && !act.some(deAfuera)) act = [];
+    if (c.version !== 2 && UNIVERSO.some(deAfuera) && !act.some(deAfuera)) act = [];
     const nuevo = act.length ? act : [...UNIVERSO];
     if (FIJA !== null && !nuevo.includes(FIJA)) nuevo.unshift(FIJA);
     ORDEN.splice(0, ORDEN.length, ...nuevo);
-  }
+  } else ORDEN.splice(0, ORDEN.length, ...new Set([...(FIJA !== null ? [FIJA] : []), ...UNIVERSO]));
   const actual = aire && !aire.caida ? idx(aire) : null;
   pos = actual !== null && ORDEN.includes(actual) ? ORDEN.indexOf(actual) : 0;
   if (reserva && !ORDEN.includes(idx(reserva))) descartarReserva(null);
@@ -627,12 +631,14 @@ function recibir(d) {
     }
   }
 }
+const ficha = k => ({ clave: CAMARAS[k].clave, nombre: CAMARAS[k].nombre, lugar: CAMARAS[k].lugar, ciudad: CAMARAS[k].ciudad, ok: disponible(k) });
 function avisar() {
   const i = tapada && tapaDe >= 0 && (!aire || aire.caida) ? tapaDe : aire ? idx(aire) : -1;      // lo que se ve
   if (i < 0) return;
-  obsMandar({ camaraAire: { clave: CAMARAS[i].clave, n: i + 1, nombre: CAMARAS[i].nombre,
+  obsMandar({ camaraAire: { clave: CAMARAS[i].clave, n: deZona(['argentina']).indexOf(i) + 1, nombre: CAMARAS[i].nombre,
     lugar: CAMARAS[i].lugar, ciudad: CAMARAS[i].ciudad, provincia: CAMARAS[i].provincia,      // para la placa del overlay
-    lista: UNIVERSO.map(k => ({ clave: CAMARAS[k].clave, nombre: CAMARAS[k].nombre, lugar: CAMARAS[k].lugar, ciudad: CAMARAS[k].ciudad, ok: disponible(k) })) } });
+    lista: UNIVERSO.map(ficha),                                     // las de este link
+    catalogo: deZona(['argentina']).map(k => Object.assign(ficha(k), { zona: CAMARAS[k].zona, link: UNIVERSO.includes(k) })) } });   // todas: el panel arma su lista con esto
 }
 setInterval(avisar, 20000);
 obsConectar();
@@ -666,6 +672,37 @@ function actualizarIds() {
     .catch(() => {});
 }
 setInterval(actualizarIds, 2 * 60000);
+
+// Cámaras nuevas (o sacadas) en catalogo.js: entran solas, sin recargar la página, y se le avisa al panel
+function ponerCatalogo(nuevas) {
+  if (!Array.isArray(nuevas) || !nuevas.length || !nuevas.every(c => c && c.clave && c.zona && /^[\w-]{11}$/.test(c.id))) return;
+  const dato = c => JSON.stringify({ ...c, id: 0, finRef: 0 });
+  let cambio = false;
+  nuevas.forEach(c => {
+    const i = CAMARAS.findIndex(x => x.clave === c.clave);
+    if (i < 0) { CAMARAS.push(c); salud.push({ hasta: 0, cortes: 0, ultimo: 0 }); cambio = true; log('cámara nueva:', c.nombre); return; }
+    const vieja = CAMARAS[i], id = vieja.id, finRef = vieja.finRef;       // el ID al día es el de camaras.json
+    if (dato(vieja) === dato(c)) return;
+    Object.keys(vieja).forEach(k => delete vieja[k]);
+    Object.assign(vieja, c, { id, finRef });
+    cambio = true;
+  });
+  CAMARAS.forEach(c => { if (!c.fuera && !nuevas.some(x => x.clave === c.clave)) { c.fuera = true; cambio = true; log('cámara sacada:', c.nombre); } });
+  if (!cambio) return;
+  try { localStorage.setItem('camaras-catalogo', JSON.stringify(nuevas)); } catch (_) {}
+  UNIVERSO.splice(0, UNIVERSO.length, ...delLink());
+  if (FIJA !== null && CAMARAS[FIJA].fuera) { FIJA = null; if (!ROTAR_SEG) ROTAR_SEG = 60; }
+  panelVisto = '';
+  aplicarPanel(panel || {});
+  actualizarIds().finally(avisar);
+}
+function actualizarCatalogo() {
+  return fetch('catalogo.js?t=' + Math.floor(Date.now() / 60000), { cache: 'no-store' })
+    .then(r => (r.ok ? r.text() : ''))
+    .then(t => { if (t) ponerCatalogo(JSON.parse(t.slice(t.indexOf('['), t.lastIndexOf(']') + 1).replace(/,(\s*[\]}])/g, '$1'))); })
+    .catch(() => {});
+}
+setInterval(actualizarCatalogo, 10 * 60000);
 
 // Arranque (sin carteles: si no hay conexión con YouTube, se reintenta solo)
 window.onYouTubeIframeAPIReady = () => {
