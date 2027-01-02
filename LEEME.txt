@@ -78,6 +78,8 @@ COMO FUNCIONA (no hay que hacer nada)
 - Si a la del aire se le corta la senal, en menos de 2 segundos pasa a otra
   camara. Si no hay otra lista en ese momento, se ve una foto reciente de la
   misma camara (no negro, no la ruedita) hasta que entra otra en vivo.
+- Si esa camara no tiene foto propia (las marcadas foto: false), se ve la foto
+  de otra, con el nombre de esa otra. YouTube no se ve nunca.
 - La camara que se corta SE VA de la rotacion: 1 minuto; si se vuelve a
   cortar, 2, 4, 8, 16 y hasta 20 minutos. Mientras tanto se la sigue probando
   escondida. Con 30 minutos sin cortes se le perdona todo.
@@ -124,6 +126,8 @@ el mismo que usa el panel Master Admin) y:
     fija. Lo ultimo que mando el panel queda guardado y vale al reiniciar.
   - el boton "Al aire" del panel pone esa camara enseguida.
 Lo que se ponga en la URL (?cam, ?rotar, ?camaras) manda sobre el panel.
+Con ?zona= el panel tambien elige cuales rotan, salvo que tenga tildadas solo
+camaras de Santa Fe: eso se toma como lo de antes y rotan todas las de la zona.
   camaras.html?obs=0                  no conectarse a OBS
   camaras.html?obs=192.168.1.147&pw=CLAVE   otro OBS, o con contrasena
 En vMix no hay OBS: la pagina anda igual que siempre, sin carteles.
@@ -146,6 +150,7 @@ Todo esta en catalogo.js, una linea por camara (sacarla = borrar la linea):
   recorte    1.08 = agranda un 8 % y esconde la franja de arriba
   ver        [10, 90] = muestra solo del 10 % al 90 % del alto: esconde textos
              de arriba y de abajo (va en lugar de recorte)
+  ancla      "arriba" = el recorte esconde la franja de abajo y no la de arriba
   foto       false si la miniatura del canal es un afiche
 Las nuevas van AL FINAL de la lista, para no correr los numeros.
 Despues, subirlo a github.com/Latixxx/camaras-santa-fe

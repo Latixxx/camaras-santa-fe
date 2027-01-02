@@ -22,7 +22,8 @@ def leer_catalogo():
     se agrega solo en catalogo.js."""
     with open(CATALOGO, encoding='utf-8') as f:
         texto = f.read()
-    return json.loads(texto[texto.index('['):texto.rindex(']') + 1])
+    lista = re.sub(r',(\s*[\]}])', r'\1', texto[texto.index('['):texto.rindex(']') + 1])    # el navegador acepta una coma de más
+    return json.loads(lista)
 
 
 CABECERAS = {
@@ -33,7 +34,7 @@ CABECERAS = {
 
 
 def bajar(url):
-    with urllib.request.urlopen(urllib.request.Request(url, headers=CABECERAS), timeout=30) as r:
+    with urllib.request.urlopen(urllib.request.Request(url, headers=CABECERAS), timeout=10) as r:
         return r.read().decode('utf-8', 'replace')
 
 
@@ -103,9 +104,12 @@ def main():
     ids = dict(anterior.get('ids', {}))
 
     camaras = leer_catalogo()
-    encontradas = {}
+    encontradas, sin_leer = {}, set()
     for canal in dict.fromkeys(c['canal'] for c in camaras):
-        vivos = [(vid, normal(t), t) for vid, t, vivo in videos_del_canal(canal) if vivo]
+        videos = videos_del_canal(canal)
+        if not videos:                      # YouTube no contestó por este canal: sus cámaras quedan como estaban
+            sin_leer.add(canal)
+        vivos = [(vid, normal(t), t) for vid, t, vivo in videos if vivo]
         usados = set()
         for cam in (c for c in camaras if c['canal'] == canal):
             clave = cam['clave']
@@ -135,9 +139,11 @@ def main():
         print('No se encontró ninguna transmisión (¿YouTube bloqueó la consulta?): no se cambia nada.')
         return
 
+    antes = anterior.get('en_vivo', [])
+    siguen = {c['clave'] for c in camaras if c['canal'] in sin_leer and c['clave'] in antes}
     nuevo = {
         'ids': ids,
-        'en_vivo': sorted(encontradas),
+        'en_vivo': sorted(siguen | set(encontradas)),
         'revisado': datetime.now(timezone.utc).strftime('%Y-%m-%d'),  # un cambio por día como máximo: mantiene vivo el cron
     }
     if nuevo != anterior:
