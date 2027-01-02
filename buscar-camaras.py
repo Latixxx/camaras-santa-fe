@@ -88,6 +88,8 @@ def videos_del_canal(canal):
             if v[0] not in vistos:
                 vistos.add(v[0])
                 videos.append(v)
+        if any(v[2] for v in videos):       # ya están los vivos: una consulta menos
+            break
     return videos
 
 
@@ -106,9 +108,12 @@ def main():
         vivos = [(vid, normal(t), t) for vid, t, vivo in videos_del_canal(canal) if vivo]
         usados = set()
         for cam in (c for c in camaras if c['canal'] == canal):
-            clave, palabras = cam['clave'], [normal(p) for p in cam.get('palabras', [])]
+            clave = cam['clave']
+            todas = [normal(p) for p in cam.get('palabras', [])]
+            palabras, sin = [p for p in todas if p[0] != '-'], [p[1:] for p in todas if p[0] == '-']   # "-cam 2": que NO diga cam 2
             # el ID de antes, si sigue en vivo; si no, el primero cuyo título coincide. Sin palabras: canal de una sola cámara
-            posibles = [v for v in vivos if v[0] not in usados and (not palabras or any(p in v[1] for p in palabras))]
+            posibles = [v for v in vivos if v[0] not in usados and (not palabras or any(p in v[1] for p in palabras))
+                        and not any(p in v[1] for p in sin)]
             posibles.sort(key=lambda v: v[0] != ids.get(clave))
             if posibles:
                 vid, _, titulo = posibles[0]

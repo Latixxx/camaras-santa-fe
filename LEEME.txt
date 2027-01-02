@@ -1,21 +1,51 @@
-CAMARAS EN VIVO DE SANTA FE CAPITAL - para vMix / OBS   (actualizado 16/12/2026)
+CAMARAS EN VIVO - Santa Fe y Argentina - para vMix / OBS   (actualizado 02/01/2027)
 =====================================================================
 
-Imagen limpia de camaras de la ciudad: sin nada de YouTube (ni titulo, ni
-logo, ni ruedita de carga, ni pantallas de error), sin carteles y sin la hora
-que graba cada camara (se recorta el borde de arriba). Rota sola entre las
-camaras con un fundido. Lleva la marca de agua "I-Net Servicios de Red".
+Imagen limpia: sin nada de YouTube (ni titulo, ni logo, ni ruedita de carga,
+ni pantallas de error), sin carteles y sin los textos que graba cada camara
+(se recortan). Rota sola con un fundido. Arriba a la derecha va, chiquito, el
+nombre del duenio de la camara que esta al aire (cambia solo con la camara).
 
-URL (la unica que hay que usar):
+LINKS (1920 x 1080)
+  Santa Fe (las 3 de I-Net, el de siempre):
      https://latixxx.github.io/camaras-santa-fe/camaras.html
-     1920 x 1080
+  Todo el pais (18 camaras, incluidas las de Santa Fe):
+     https://latixxx.github.io/camaras-santa-fe/camaras.html?zona=argentina
+  Por zona:  ?zona=santafe   ?zona=costa   ?zona=patagonia
+             ?zona=buenosaires   ?zona=litoral      (se juntan con coma:
+             ?zona=costa,patagonia)
 
-  vMix: Add Input > Web Browser, esa URL, 1920 x 1080. Si la entrada vieja
-        dice http://localhost:8765/..., cambiarla por esta.
+  vMix: Add Input > Web Browser, esa URL, 1920 x 1080.
   OBS:  Fuentes > + > Navegador, esa URL, 1920 x 1080, CSS personalizado vacio.
+        Despues de una actualizacion: "Actualizar cache de la pagina actual".
 
 
-CAMARAS (las tres son de I-Net Servicios de Red, canal youtube.com/@i-net)
+CAMARAS DEL PAIS (numero y clave: sirven para ?cam= y ?camaras=)
+----------------------------------------------------------------
+   1  aristobulo           Santa Fe: Aristobulo del Valle  (I-Net Servicios de Red)
+   2  belgrano             Santa Fe: Vecinal Belgrano  (I-Net Servicios de Red)
+   3  troncos              Santa Fe: Barrio Los Troncos  (I-Net Servicios de Red)
+   4  bariloche-lago       Bariloche: Lago Nahuel Huapi  (Gnet Bariloche)
+   5  necochea-playa       Necochea: Playa de Necochea  (Nahuel Valentini)
+   6  nandubaysal          Gualeguaychu: Nandubaysal  (Nandubaysal)
+   7  claromeco-playa      Claromeco: Playa de Claromeco  (Radio Claromeco 106.9)
+   8  san-clemente-puerto  San Clemente del Tuyu: Puerto de San Clemente  (Paseos y Turismo)
+   9  nueve-de-julio       Buenos Aires: Avenida 9 de Julio  (UADE)
+  10  isla-jordan          Cipolletti: Balneario Isla Jordan  (Municipalidad de Cipolletti)
+  11  necochea-plaza       Necochea: Plaza de la playa  (Nahuel Valentini)
+  12  puerto-galvan        Bahia Blanca: Puerto Galvan  (Club de Pesca y Nautica Puerto Galvan)
+  13  bariloche-mitre      Bariloche: Calle Mitre  (Gnet Bariloche)
+  14  claromeco-bajada     Claromeco: La Bajada  (Radio Claromeco La 100)
+  15  bahia-creek          Bahia Creek: Playa de Bahia Creek  (El Principito Bahia Creek)
+  16  caba-techos          Buenos Aires: Ciudad de Buenos Aires  (Paseos y Turismo)
+  17  cipolletti-cultural  Cipolletti: Complejo Cultural  (Municipalidad de Cipolletti)
+  18  claromeco-samoa      Claromeco: Parador Samoa  (Parador Samoa La Voz del Pueblo)
+  Solo entran camaras SIN logos ni graficas encima. Por eso quedaron afuera
+  Obelisco (logo y clima), Villa Maria (logo 5900), Ushuaia, Rio Grande y
+  Tolhuin. Torreon (Mar del Plata) y Tandil: mala imagen.
+
+
+CAMARAS DE SANTA FE (las tres son de I-Net Servicios de Red, canal youtube.com/@i-net)
   1  Av. Aristobulo del Valle 6726 (A.C.A.V.)  - avenida, transito
   2  Vecinal Belgrano, Boneo 3050              - la mas estable
   3  Barrio Los Troncos, Gorriti 6700          - enlace de 60 GHz: SE CORTA
@@ -26,11 +56,19 @@ CAMARAS (las tres son de I-Net Servicios de Red, canal youtube.com/@i-net)
 
 PERMISO DE USO
 --------------
-Dado por I-Net Servicios de Red (audio de WhatsApp, diciembre 2026): se pueden
+LAS DE SANTA FE: dado por I-Net Servicios de Red (audio de WhatsApp, diciembre 2026): se pueden
 usar sin problema. Sugirieron, a criterio nuestro, una mencion en la imagen:
-por eso va la marca de agua con su nombre.
+por eso va su nombre arriba a la derecha.
 Contaron que piensan sumar camaras en Cafferata y Beruti (zona norte) y en el
 Iturraspe nuevo. Cuando aparezcan, se agregan (ver "Agregar una camara").
+
+
+LAS DEL RESTO DEL PAIS: TODAVIA SIN PERMISO. Son publicas en YouTube, pero
+para sacarlas por television hay que pedirselo a cada duenio. Contactos:
+  Gnet (Bariloche)          ventas@gnet.com.ar
+  Municipio de Cipolletti   info@cipolletti.gob.ar
+  Nandubaysal               contacto@nandubaysal.com.ar
+  Los demas: por su canal de YouTube.
 
 
 COMO FUNCIONA (no hay que hacer nada)
@@ -45,7 +83,7 @@ COMO FUNCIONA (no hay que hacer nada)
   escondida. Con 30 minutos sin cortes se le perdona todo.
 - Si se caen todas, queda la foto de la ultima y vuelve sola.
 - I-Net reinicia las transmisiones de vez en cuando y cada reinicio tiene una
-  direccion de YouTube nueva. GitHub revisa el canal cada 10 minutos
+  direccion de YouTube nueva. GitHub revisa los canales cada tanto
   (buscar-camaras.py) y anota las direcciones nuevas en camaras.json; la
   pagina las toma sola. No hay que tocar nada.
 - En vMix las camaras cambian cada ~30 segundos aunque se pida ?rotar=60. Es a
@@ -61,18 +99,18 @@ OPCIONES (se agregan al final de la URL)
   camaras.html?rotar=30          cambia cada 30 segundos
   camaras.html?camaras=1,2       rota solo entre la 1 y la 2 (ej.: dia de lluvia)
   camaras.html?audio=1           con el sonido de la camara
-  camaras.html?recorte=0         sin recorte (se ve la hora de la camara arriba)
+  camaras.html?recorte=0         sin recorte (se ven los textos de la camara)
   camaras.html?fundido=2000      fundido de 2 segundos entre camaras
-  camaras.html?marca=0           sin la marca de agua
-  camaras.html?marca_x=13&marca_y=12
-                                 mueve la marca de agua: marca_x = % del ancho
+  camaras.html?marca=0           sin el nombre del duenio
+  camaras.html?marca_x=2&marca_y=3
+                                 mueve el nombre: marca_x = % del ancho
                                  desde el borde derecho, marca_y = % del alto
-                                 desde arriba (por defecto 13 y 12). Mas grande
+                                 desde arriba (por defecto 2 y 3,3). Mas grande
                                  = mas a la izquierda / mas abajo.
   Se combinan con &:  camaras.html?camaras=1,2&rotar=45
 
 Teclado (interactuar con la fuente):
-  1, 2, 3 = camara    flechas = anterior/siguiente    P = pausa la rotacion
+  1 a 9 = camara    flechas = anterior/siguiente    P = pausa la rotacion
 
 
 PANEL LT9 Y OVERLAY (solo en OBS)
@@ -97,21 +135,29 @@ Escena "Camaras" en OBS, de abajo hacia arriba:
      (1920 x 1080, fondo transparente)
 
 
-AGREGAR UNA CAMARA
-------------------
-1. buscar-camaras.py: en CAMARAS, una linea con una clave y palabras del
-   titulo de la transmision. Ej.:  'cafferata': ['cafferata', 'beruti'],
-2. camaras.html: en CAMARAS, una linea con la misma clave, el ID actual (lo
-   que va despues de watch?v=), el nombre y recorte: 1.08.
-3. Subir los dos archivos a github.com/Latixxx/camaras-santa-fe
+AGREGAR O SACAR UNA CAMARA
+--------------------------
+Todo esta en catalogo.js, una linea por camara (sacarla = borrar la linea):
+  clave, zona, ciudad, provincia, lugar, nombre
+  credito    "Nombre|resto mas fino", lo que se ve arriba a la derecha
+  canal      el codigo del canal de YouTube (empieza con UC)
+  palabras   las que tiene el titulo de la transmision ("-algo" = que no tenga)
+  id         lo que va despues de watch?v=
+  recorte    1.08 = agranda un 8 % y esconde la franja de arriba
+  ver        [10, 90] = muestra solo del 10 % al 90 % del alto: esconde textos
+             de arriba y de abajo (va en lugar de recorte)
+  foto       false si la miniatura del canal es un afiche
+Las nuevas van AL FINAL de la lista, para no correr los numeros.
+Despues, subirlo a github.com/Latixxx/camaras-santa-fe
 
 
 ARCHIVOS
 --------
 camaras.html          la pagina (es la que se ve en la URL)
 camaras.json          direcciones actuales de cada camara (lo escribe GitHub)
-buscar-camaras.py     el que busca las direcciones en el canal de I-Net
-.github/workflows/    la tarea de GitHub que lo corre cada 10 minutos
+catalogo.js           la lista de camaras (lo unico que se toca)
+buscar-camaras.py     el que busca las direcciones en los canales
+.github/workflows/    la tarea de GitHub que lo corre cada tanto
 
 Los cambios que se hagan en esta carpeta NO pasan solos a internet: hay que
 subirlos a github.com/Latixxx/camaras-santa-fe

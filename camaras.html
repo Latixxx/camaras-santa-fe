@@ -13,7 +13,7 @@
   Parámetros de la URL (se combinan con &):
     ?cam=2          deja fija la cámara 2 (si se corta pasa a otra y vuelve sola cuando se recupera)
     ?rotar=60       rota entre las cámaras cada 60 segundos (por defecto: 60). ?rotar=0 no rota
-    ?zona=argentina todas las del país; o por zona: santafe, litoral, centro, norte, cuyo, costa, buenosaires, patagonia
+    ?zona=argentina todas las del país; o por zona: santafe, litoral, costa, buenosaires, patagonia
     ?camaras=1,3    rota solo entre esas cámaras (número o clave de catalogo.js)
     ?audio=1        con sonido (por defecto va muda)
     ?recorte=0      no recorta el borde de arriba (ahí está la hora que graba la cámara)
@@ -80,7 +80,8 @@
 // Están en catalogo.js (una línea por cámara; es el único lugar donde se agregan). Cuando un canal reinicia una
 // transmisión, el ID cambia: GitHub busca los nuevos (buscar-camaras.py) y los deja en camaras.json.
 //   zona: santafe, litoral, costa, patagonia...   credito: "Nombre|resto más fino"   recorte: cuánto se agranda la
-//   imagen para esconder lo que la cámara trae escrito en un borde; ancla: el lado que queda quieto (abajo si no dice)
+//   imagen para esconder lo que la cámara trae escrito en un borde; ancla: el lado que queda quieto (abajo si no dice); ver: ver recortar()
+//   foto: false si la miniatura del canal es un afiche y no un cuadro de la cámara
 const CAMARAS = window.CATALOGO || [];
 const IDS_URL = 'https://raw.githubusercontent.com/Latixxx/camaras-santa-fe/main/camaras.json';
 /* =================================================== */
@@ -167,6 +168,7 @@ const tapa = document.getElementById('tapa');
 const fotos = new Map();         // índice -> { url, cuando }
 const pidiendo = new Set();
 function pedirFoto(i, alTener) {
+  if (CAMARAS[i].foto === false) return;              // su "foto" es un afiche (título, SUSCRIBITE...): nunca al aire
   const f = fotos.get(i);
   if (f && Date.now() - f.cuando < FOTO_MS) { if (alTener) alTener(); return; }
   if (pidiendo.has(i) && !alTener) return;
@@ -181,17 +183,26 @@ function pedirFoto(i, alTener) {
   img.onerror = () => pidiendo.delete(i);
   img.src = `https://i.ytimg.com/vi/${CAMARAS[i].id}/maxresdefault_live.jpg?t=${Math.floor(Date.now() / 60000)}`;
 }
-const ANCLAS = { abajo: '50% 100%', arriba: '50% 0', centro: '50% 50%' };
+// recorte: cuánto se agranda, desde abajo (o desde arriba con ancla). ver: [desde, hasta] = franja del alto que se muestra,
+// en %, para dejar afuera textos grabados arriba Y abajo.
 function recortar(el, cam) {
-  const r = RECORTE && cam.recorte > 1;
-  el.style.transform = r ? `scale(${cam.recorte})` : '';
-  el.style.transformOrigin = ANCLAS[cam.ancla] || ANCLAS.abajo;
+  let escala = cam.recorte || 1, y = cam.ancla === 'arriba' ? 0 : 100;
+  if (cam.ver) {
+    const [desde, hasta] = cam.ver;
+    escala = 100 / (hasta - desde);
+    y = escala > 1 ? desde / (1 - 1 / escala) : 100;
+  }
+  el.style.transform = RECORTE && escala > 1 ? `scale(${escala})` : '';
+  el.style.transformOrigin = `50% ${y}%`;
 }
 let z = 1;
-let tapada = false;
-function cubrir(i, ms) {         // pone la foto de la cámara i arriba de todo; false si no hay foto
+let tapada = false, tapaDe = -1;  // tapaDe: de qué cámara es la foto que tapa
+const comodin = () => ORDEN.find(k => CAMARAS[k].foto !== false && disponible(k));   // para las que no tienen foto propia
+function cubrir(i, ms) {         // pone la foto de la cámara i (o de la comodín) arriba de todo; false si no hay foto
+  if (!fotos.has(i) && fotos.has(comodin())) i = comodin();
   const f = fotos.get(i);
   if (!f) return false;
+  tapaDe = i;
   tapa.style.transition = 'none';
   tapa.style.backgroundImage = `url("${f.url}")`;
   recortar(tapa, CAMARAS[i]);
@@ -355,7 +366,8 @@ function crearReserva() {
   reserva = crearReproductor(i);
   log('probando:', CAMARAS[i].nombre);
   // arranque: la foto de la cámara en vez de negro
-  pedirFoto(i, () => { if (!aire && !tapada && reserva && idx(reserva) === i) cubrir(i, FUNDIDO); });
+  const j = CAMARAS[i].foto === false ? comodin() : i;
+  if (j !== undefined) pedirFoto(j, () => { if (!aire && !tapada && reserva && idx(reserva) === i) cubrir(j, FUNDIDO); });
 }
 
 function descartarReserva(motivo) {
@@ -381,7 +393,7 @@ function salirAlAire(r, ms) {
   ocupadoHasta = Date.now() + ms + 150;
   setTimeout(() => {
     if (viejo && viejo !== aire) destruir(viejo);
-    if (aire === r && !r.caida) destapar(0);
+    if (aire === r && !r.caida && tapada) destapar(0);
   }, ms + 150);
   log('al aire:', r.cam.nombre);
   acreditar(i);
@@ -407,7 +419,9 @@ function emergencia(motivo) {
     return;
   }
   if (motivo !== 'vida') castigar(i, motivo);
-  if (!cubrir(i, ms) && r.error) { r.capa.style.transition = 'none'; r.capa.style.opacity = 0; }
+  const cubierta = cubrir(i, ms);
+  if (cubierta && tapaDe !== i) avisar();             // la foto es de otra cámara: que la placa diga ese lugar
+  if (!cubierta && r.error) { r.capa.style.transition = 'none'; r.capa.style.opacity = 0; }
   // si se estaba probando la misma cámara y hay otra, mejor probar la otra
   if (reserva && idx(reserva) === i && motivo !== 'vida' && siguiente(pos, i) !== null) descartarReserva(null);
   if (!reserva) reservaEn = 0;
@@ -450,6 +464,7 @@ function paso() {
       r.caida = false;
       salud[idx(r)].hasta = 0;
       destapar(RAPIDO_MS);
+      acreditar(idx(r)); avisar();
       log('volvió:', r.cam.nombre);
     }
   }
@@ -470,7 +485,10 @@ function paso() {
   if (!reserva && ahora >= reservaEn && ahora > ocupadoHasta) crearReserva();
 
   // 5. Foto al día de la del aire (para tapar si se corta)
-  if (aire && !aire.caida) pedirFoto(idx(aire));
+  if (aire && !aire.caida) {
+    pedirFoto(idx(aire));
+    if (aire.cam.foto === false && comodin() !== undefined) pedirFoto(comodin());
+  }
 }
 
 // Forzar una cámara (teclado)
@@ -593,7 +611,7 @@ function recibir(d) {
 }
 function avisar() {
   if (!aire) return;
-  const i = idx(aire);
+  const i = tapada && aire.caida && tapaDe >= 0 ? tapaDe : idx(aire);      // lo que se ve
   obsMandar({ camaraAire: { clave: CAMARAS[i].clave, n: i + 1, nombre: CAMARAS[i].nombre,
     lugar: CAMARAS[i].lugar, ciudad: CAMARAS[i].ciudad, provincia: CAMARAS[i].provincia,      // para la placa del overlay
     lista: UNIVERSO.map(k => ({ clave: CAMARAS[k].clave, nombre: CAMARAS[k].nombre, lugar: CAMARAS[k].lugar, ciudad: CAMARAS[k].ciudad, ok: disponible(k) })) } });
@@ -612,7 +630,7 @@ function actualizarIds() {
       const ids = j && j.ids;
       if (!ids) return;
       if (!idsLeidos && Array.isArray(j.en_vivo)) {       // al arrancar: las que GitHub vio apagadas se prueban después
-        CAMARAS.forEach((cam, i) => { if (!j.en_vivo.includes(cam.clave)) salud[i].hasta = Date.now() + 5 * 60000; });
+        CAMARAS.forEach((cam, i) => { if (ids[cam.clave] && !j.en_vivo.includes(cam.clave)) salud[i].hasta = Date.now() + 5 * 60000; });
       }
       idsLeidos = true;
       CAMARAS.forEach((cam, i) => {
