@@ -11,7 +11,7 @@ nombre del duenio de la camara que esta al aire (cambia solo con la camara).
 LINKS (1920 x 1080)
   Santa Fe (las 3 de I-Net, el de siempre):
      https://latixxx.github.io/camaras-santa-fe/camaras.html
-  Todo el pais (18 camaras, incluidas las de Santa Fe):
+  Todo el pais (16 camaras, incluidas las de Santa Fe):
      https://latixxx.github.io/camaras-santa-fe/camaras.html?zona=argentina
   Por zona:  ?zona=santafe   ?zona=costa   ?zona=patagonia
              ?zona=buenosaires   ?zona=litoral      (se juntan con coma:
@@ -31,20 +31,20 @@ CAMARAS DEL PAIS (numero y clave: sirven para ?cam= y ?camaras=)
    5  necochea-playa       Necochea: Playa de Necochea  (Nahuel Valentini)
    6  nandubaysal          Gualeguaychu: Nandubaysal  (Nandubaysal)
    7  claromeco-playa      Claromeco: Playa de Claromeco  (Radio Claromeco 106.9)
-   8  san-clemente-puerto  San Clemente del Tuyu: Puerto de San Clemente  (Paseos y Turismo)
-   9  nueve-de-julio       Buenos Aires: Avenida 9 de Julio  (UADE)
-  10  isla-jordan          Cipolletti: Balneario Isla Jordan  (Municipalidad de Cipolletti)
-  11  necochea-plaza       Necochea: Plaza de la playa  (Nahuel Valentini)
-  12  puerto-galvan        Bahia Blanca: Puerto Galvan  (Club de Pesca y Nautica Puerto Galvan)
-  13  bariloche-mitre      Bariloche: Calle Mitre  (Gnet Bariloche)
-  14  claromeco-bajada     Claromeco: La Bajada  (Radio Claromeco La 100)
-  15  bahia-creek          Bahia Creek: Playa de Bahia Creek  (El Principito Bahia Creek)
-  16  caba-techos          Buenos Aires: Ciudad de Buenos Aires  (Paseos y Turismo)
-  17  cipolletti-cultural  Cipolletti: Complejo Cultural  (Municipalidad de Cipolletti)
-  18  claromeco-samoa      Claromeco: Parador Samoa  (Parador Samoa La Voz del Pueblo)
+   8  nueve-de-julio       Buenos Aires: Avenida 9 de Julio  (UADE)
+   9  isla-jordan          Cipolletti: Balneario Isla Jordan  (Municipalidad de Cipolletti)
+  10  necochea-plaza       Necochea: Plaza de la playa  (Nahuel Valentini)
+  11  puerto-galvan        Bahia Blanca: Puerto Galvan  (Club de Pesca y Nautica Puerto Galvan)
+  12  bariloche-mitre      Bariloche: Calle Mitre  (Gnet Bariloche)
+  13  claromeco-bajada     Claromeco: La Bajada  (Radio Claromeco La 100)
+  14  bahia-creek          Bahia Creek: Playa de Bahia Creek  (El Principito Bahia Creek)
+  15  cipolletti-cultural  Cipolletti: Complejo Cultural  (Municipalidad de Cipolletti)
+  16  claromeco-samoa      Claromeco: Parador Samoa  (Parador Samoa La Voz del Pueblo)
   Solo entran camaras SIN logos ni graficas encima. Por eso quedaron afuera
   Obelisco (logo y clima), Villa Maria (logo 5900), Ushuaia, Rio Grande y
   Tolhuin. Torreon (Mar del Plata) y Tandil: mala imagen.
+  Paseos y Turismo (San Clemente, techos de Buenos Aires y todo ese canal):
+  YouTube les pone publicidad y el canal NO autoriza usarlas en YouTube.
 
 
 CAMARAS DE SANTA FE (las tres son de I-Net Servicios de Red, canal youtube.com/@i-net)
