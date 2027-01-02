@@ -1,6 +1,8 @@
 CAMARAS EN VIVO - Santa Fe y Argentina - para vMix / OBS   (actualizado 02/01/2027)
 =====================================================================
 
+Sirve para cualquier streaming: es un link, se pone y listo.
+
 Imagen limpia: sin nada de YouTube (ni titulo, ni logo, ni ruedita de carga,
 ni pantallas de error), sin carteles y sin los textos que graba cada camara
 (se recortan). Rota sola con un fundido. Arriba a la derecha va, chiquito, el
@@ -115,8 +117,8 @@ Teclado (interactuar con la fuente):
   1 a 9 = camara    flechas = anterior/siguiente    P = pausa la rotacion
 
 
-PANEL LT9 Y OVERLAY (solo en OBS)
----------------------------------
+PANEL DE CONTROL Y OVERLAY (opcional, solo en OBS)
+--------------------------------------------------
 En OBS la pagina se conecta sola al WebSocket de OBS (ws://127.0.0.1:4456,
 el mismo que usa el panel Master Admin) y:
   - avisa que camara esta al aire, cada vez que cambia y cada 20 segundos.
