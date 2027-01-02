@@ -1,27 +1,29 @@
-"""Busca en el canal de I-Net Servicios de Red las transmisiones en vivo de cada cámara y actualiza camaras.json.
+"""Busca en los canales de YouTube de cada cámara (catalogo.js) las transmisiones en vivo y actualiza camaras.json.
 
-I-Net reinicia sus transmisiones y cada reinicio tiene un ID de YouTube nuevo: con un ID fijo, la cámara
-se pierde. Esto lo corre GitHub Actions cada 10 minutos (.github/workflows/buscar-camaras.yml) y la
-página lee el JSON. Solo usa la biblioteca estándar de Python.
+Los dueños reinician sus transmisiones y cada reinicio tiene un ID de YouTube nuevo: con un ID fijo, la cámara
+se pierde. Esto lo corre GitHub Actions (.github/workflows/buscar-camaras.yml) y la página lee el JSON.
+Solo usa la biblioteca estándar de Python.
 
 Uso:  python buscar-camaras.py [camaras.json]
 """
 import json
 import re
 import sys
+import time
 import unicodedata
 import urllib.request
 from datetime import datetime, timezone
 
-CANAL = 'UCnfZpiyy_ZZgltQ8Ew9BMEQ'   # youtube.com/@i-net
+CATALOGO = 'catalogo.js'
 
-# Cada cámara se reconoce por palabras del título de la transmisión (sin tildes ni mayúsculas).
-# Para sumar una cámara nueva de I-Net: agregar una línea acá y otra en la lista CAMARAS de camaras.html.
-CAMARAS = {
-    'aristobulo': ['aristobulo'],
-    'belgrano':   ['vecinal belgrano', 'boneo'],
-    'troncos':    ['los troncos', 'gorriti'],
-}
+
+def leer_catalogo():
+    """Cada cámara se reconoce por su canal y por palabras del título (sin tildes ni mayúsculas). Una cámara nueva
+    se agrega solo en catalogo.js."""
+    with open(CATALOGO, encoding='utf-8') as f:
+        texto = f.read()
+    return json.loads(texto[texto.index('['):texto.rindex(']') + 1])
+
 
 CABECERAS = {
     'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36',
@@ -62,12 +64,12 @@ def _recorrer(o, salida):
             _recorrer(x, salida)
 
 
-def videos_del_canal():
+def videos_del_canal(canal):
     """[(id, título, en_vivo)] de la pestaña En vivo y la portada del canal, los más nuevos primero."""
     videos, vistos = [], set()
     for pagina in ('streams', 'featured'):
         try:
-            html = bajar(f'https://www.youtube.com/channel/{CANAL}/{pagina}')
+            html = bajar(f'https://www.youtube.com/channel/{canal}/{pagina}')
         except Exception as e:  # noqa: BLE001
             print(f'no se pudo leer /{pagina}: {e}')
             continue
@@ -81,7 +83,7 @@ def videos_del_canal():
             continue
         lista = []
         _recorrer(datos, lista)
-        print(f'/{pagina}: {len(lista)} videos, {sum(v[2] for v in lista)} en vivo')
+        print(f'{canal} /{pagina}: {len(lista)} videos, {sum(v[2] for v in lista)} en vivo')
         for v in lista:
             if v[0] not in vistos:
                 vistos.add(v[0])
@@ -98,22 +100,31 @@ def main():
         anterior = {}
     ids = dict(anterior.get('ids', {}))
 
+    camaras = leer_catalogo()
     encontradas = {}
-    for vid, titulo_original, vivo in videos_del_canal():
-        if not vivo:
-            continue
-        titulo = normal(titulo_original)
-        for clave, palabras in CAMARAS.items():
-            if clave not in encontradas and any(p in titulo for p in palabras):
+    for canal in dict.fromkeys(c['canal'] for c in camaras):
+        vivos = [(vid, normal(t), t) for vid, t, vivo in videos_del_canal(canal) if vivo]
+        usados = set()
+        for cam in (c for c in camaras if c['canal'] == canal):
+            clave, palabras = cam['clave'], [normal(p) for p in cam.get('palabras', [])]
+            # el ID de antes, si sigue en vivo; si no, el primero cuyo título coincide. Sin palabras: canal de una sola cámara
+            posibles = [v for v in vivos if v[0] not in usados and (not palabras or any(p in v[1] for p in palabras))]
+            posibles.sort(key=lambda v: v[0] != ids.get(clave))
+            if posibles:
+                vid, _, titulo = posibles[0]
+                usados.add(vid)
                 encontradas[clave] = vid
-                print(f'{clave}: {vid}  ({titulo_original})')
-                break
+                print(f'  {clave}: {vid}  ({titulo})')
+        time.sleep(1)
 
-    for clave in CAMARAS:
+    for cam in camaras:
+        clave = cam['clave']
         if clave in encontradas:
             ids[clave] = encontradas[clave]
         else:
-            print(f'{clave}: no está en vivo ahora, se deja el último ID ({ids.get(clave)})')
+            ids.setdefault(clave, cam['id'])
+            print(f'{clave}: no está en vivo ahora, se deja el último ID ({ids[clave]})')
+    ids = {c['clave']: ids[c['clave']] for c in camaras}      # las que se sacaron del catálogo, afuera
 
     if not encontradas:
         print('No se encontró ninguna transmisión (¿YouTube bloqueó la consulta?): no se cambia nada.')
